@@ -4,7 +4,11 @@ export function createClient(config, request = fetch) {
       ...options, redirect: 'error', signal: AbortSignal.timeout(10000),
       headers: { 'User-Agent': 'ON2GO-Clover/1.0', ...options.headers }
     });
-    if (!response.ok) throw new Error('Clover request failed: ' + response.status);
+    if (!response.ok) {
+      const error = new Error('Clover request failed: ' + response.status);
+      error.recoveryAvailable = response.status === 401 && response.headers.get('x-clover-recovery-available') === 'true';
+      throw error;
+    }
     return response.json();
   }
   async function tokens(path, fields) {
@@ -20,10 +24,17 @@ export function createClient(config, request = fetch) {
     { headers: { Authorization: 'Bearer ' + access } });
   return {
     exchange: code => tokens('token', { client_secret: config.secret, code }),
-    refresh: refresh_token => tokens('refresh', { refresh_token }),
+    async refresh(refreshToken) {
+      try {
+        return await tokens('refresh', { refresh_token: refreshToken });
+      } catch (error) {
+        if (!error.recoveryAvailable) throw error;
+        return tokens('recovery', { client_secret: config.secret, recovery_token: refreshToken });
+      }
+    },
     merchant: (id, token) => read(id, '', token),
-    async menu(id, token, listing) {
-      const approved = new Set(listing.items);
+    async menu(id, token, itemIds) {
+      const approved = new Set(itemIds);
       const dishes = [];
       for (let offset = 0; approved.size; offset += 100) {
         const page = await read(id, '/items?limit=100&offset=' + offset, token);
@@ -32,7 +43,7 @@ export function createClient(config, request = fetch) {
           if (!approved.delete(item.id)) continue;
           if (item.hidden || item.deleted || item.available !== true ||
               typeof item.name !== 'string' || !Number.isSafeInteger(item.price) || item.price < 0) continue;
-          dishes.push({ name: item.name, priceCents: item.price });
+          dishes.push({ id: item.id, name: item.name, priceCents: item.price });
         }
         if (page.elements.length < 100) break;
         if (offset >= 99900) throw new Error('Inventory pagination limit');

@@ -13,12 +13,17 @@ export function configuration(env) {
     throw new Error('Incomplete Clover configuration');
   const listings = JSON.parse(env.ON2GO_LISTINGS || '{}');
   if (!listings || typeof listings !== 'object' || Array.isArray(listings)) throw new Error('Expected a merchant map');
-  for (const [id, listing] of Object.entries(listings)) {
-    if (!/^[A-Z0-9]{13}$/.test(id) || !Array.isArray(listing.items) || !listing.items.every(x => typeof x === 'string') ||
-        !['brand', 'kitchen', 'hours', 'orderUrl'].every(k => typeof listing[k] === 'string' && listing[k].trim()))
-      throw new Error('Invalid approved listing');
-    const order = new URL(listing.orderUrl);
-    if (order.protocol !== 'https:' || order.username || order.password) throw new Error('Expected HTTPS ordering link');
+  for (const [id, value] of Object.entries(listings)) {
+    if (!/^[A-Z0-9]{13}$/.test(id)) throw new Error('Invalid merchant ID');
+    const brands = Array.isArray(value) ? value : [value];
+    for (const listing of brands) {
+      if (!listing || !Array.isArray(listing.items) || !listing.items.every(x => typeof x === 'string') ||
+          !['brand', 'kitchen', 'hours', 'orderUrl'].every(k => typeof listing[k] === 'string' && listing[k].trim()))
+        throw new Error('Invalid approved listing');
+      const order = new URL(listing.orderUrl);
+      if (order.protocol !== 'https:' || order.username || order.password) throw new Error('Expected HTTPS ordering link');
+    }
+    listings[id] = brands;
   }
   return { origin: origin.origin, client, api, authorize, secret: env.CLOVER_CLIENT_SECRET, key,
     auth: env.CLOVER_WEBHOOK_AUTH, listings, setup: env.CLOVER_VERIFY_WEBHOOK === 'true',

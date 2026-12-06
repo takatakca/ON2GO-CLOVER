@@ -31,3 +31,7 @@ ON2GO_LISTINGS associe en privé chaque marchand à ses renseignements approuvé
 ## Tests
 
 Node.js 24. Exécuter npm test. Le workflow Connector exécute ces tests, construit le conteneur et vérifie par HTTP son état, le répertoire vide et le début du parcours OAuth.
+
+Pour plusieurs marques dans une cuisine Clover, la valeur associée au marchand peut aussi être une liste de fiches. Chaque fiche conserve ses propres articles autorisés, son lien, ses heures et son nom de marque. Une requête GET /api/public/directory?q=terme filtre sur la marque, l’établissement ou la cuisine, sans égard aux accents ni à la casse. La vitrine on2go.ca et son alias www peuvent lire ce flux dans le navigateur. Le flux exclut les identifiants Clover.
+
+Si Clover a renouvelé un jeton avant une interruption du stockage, le connecteur réessaie avec le dernier jeton enregistré et utilise le flux de récupération uniquement lorsque Clover le propose explicitement.
