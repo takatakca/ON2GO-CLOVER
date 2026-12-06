@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { configuration } from '../src/config.mjs';
+import { openStore } from '../src/store.mjs';
+import { createClient } from '../src/clover.mjs';
+import { application } from '../src/app.mjs';
+
+const id = '123456789ABCD', appId='N4NYCJCZ17FF4';
+const listing = {brand:'Restaurant', kitchen:'NDG', hours:'12–20', orderUrl:'https://example.invalid/order',
+  items:['public','unavailable','hidden']};
+function fixture(t, overrides = {}) {
+  const env = {APP_BASE_URL:'https://example.invalid', CLOVER_APP_ID:appId, CLOVER_CLIENT_SECRET:'fixture',
+    CLOVER_WEBHOOK_AUTH:'fixture-auth',CLOVER_TOKEN_KEY:randomBytes(32).toString('base64'),
+    ON2GO_LISTINGS:JSON.stringify({[id]:listing}), ...overrides};
+  const config = configuration(env);
+  const dir = mkdtempSync(join(tmpdir(),'on2go-'));
+  const path = join(dir,'app.sqlite');
+  const store = openStore(path,config.key);
+  t.after(() => {store.db.close();rmSync(dir,{recursive:true,force:true});});
+  const calls = [];
+  const client = createClient(config, async (url, options) => {
+    const route = new URL(url);
+    calls.push([route.pathname,options]);
+    if (route.pathname.startsWith('/oauth/v2/')) return Response.json({
+      access_token:'test-access', refresh_token:'test-refresh', access_token_expiration:Math.floor(Date.now()/1000)+3600
+    });
+    assert.equal(options.headers.Authorization,'Bearer test-access');
+    if (route.pathname.endsWith('/items')) return Response.json({elements:[
+      {id:'public',name:'Pizza',price:1000,available:true,sku:'internal'},
+      {id:'hidden',name:'Hidden',price:1,available:true,hidden:true},
+      {id:'unavailable',name:'Sold out',price:1,available:false},
+      {id:'private',name:'Private',price:1,available:true}]});
+    return Response.json({id,name:'Restaurant',owner:{email:'private@example.invalid'}});
+  });
+  const app = application(config,store,client);
+  const get = (path,headers) => app.handle(new Request(config.origin+path,{headers}));
+  const hook = (body,auth=config.auth) => app.handle(new Request(config.origin+'/api/clover/webhooks',{
+    method:'POST',body:JSON.stringify(body),headers:{'x-clover-auth':auth}}));
+  const batch = (events) => ({appId,merchants:{[id]:events}});
+  const event = (objectId,type,ts=Date.now()) => ({objectId,type,ts});
+  async function begin() {
+    const start=await get('/api/clover/connect/start');
+    const dest=new URL(start.headers.get('location'));
+    const cookie=start.headers.get('set-cookie');
+    const callback='/api/clover/connect/callback?'+new URLSearchParams({
+      state:dest.searchParams.get('state'),code:'test-code',merchant_id:id});
+    return {dest,cookie,callback};
+  }
+  async function connect() {
+    const {cookie,callback}=await begin();
+    return get(callback,{cookie:cookie.split(';')[0]});
+  }
+  return {app,config,store,client,path,get,hook,calls,batch,event,begin,connect};
+}
+
+test('production OAuth binds a browser, consumes state once and verifies the merchant before persistence',async t=>{
+  const f=fixture(t);
+  const {dest,cookie,callback}=await f.begin();
+  assert.equal(dest.origin,'https://www.clover.com');
+  assert.equal(dest.searchParams.get('redirect_uri'),f.config.origin+'/api/clover/connect/callback');
+  assert.match(cookie,/HttpOnly; Secure; SameSite=Lax/);
+  assert.equal((await f.get(callback)).status,400);
+  assert.equal(f.calls.length,0);
+  const headers={cookie:cookie.split(';')[0]};
+  assert.equal((await f.get(callback,headers)).status,303);
+  assert.equal((await f.get(callback,headers)).status,400);
+  const row=f.store.db.prepare('SELECT * FROM installs').get();
+  assert.ok(!Buffer.from(row.tokens).includes('test-access'));
+  assert.equal(f.store.unseal(id,row.tokens).refresh,'test-refresh');
+  assert.equal(f.calls[0][0],'/oauth/v2/token');
+  assert.deepEqual(JSON.parse(f.calls[0][1].body),{client_id:appId,client_secret:'fixture', code:'test-code'});
+});
+
+test('empty, expired and mismatched merchant callbacks leave no connection',async t=>{
+  const f=fixture(t);
+  assert.equal((await f.get('/api/clover/connect/callback')).status,400);
+  const first=await f.begin();
+  f.store.db.exec('UPDATE challenges SET expires=0');
+  assert.equal((await f.get(first.callback,{cookie:first.cookie.split(';')[0]})).status,400);
+  const second=await f.begin();
+  assert.equal((await f.get(second.callback.replace(id,'XXXXXXXXXXXXX'),{cookie:second.cookie.split(';')[0]})).status,403);
+  assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM installs').get().n,0);
+});
+
+test('approved and available dishes only; delivery is durable; stale data and revoked approvals disappear',async t=>{
+  const f=fixture(t);
+  await f.connect(); await f.app.tick();
+  const directory=async()=>(await (await f.get('/api/public/directory')).json()).restaurants;
+  assert.deepEqual(await directory(),[{name:'Restaurant',brand:listing.brand,kitchen:'NDG',hours:'12–20',
+    orderUrl:listing.orderUrl,dishes:[{name:'Pizza',priceCents:1000}]}]);
+  const restarted=openStore(f.path,f.config.key);
+  try {assert.equal(restarted.unseal(id,restarted.db.prepare('SELECT tokens FROM installs').get().tokens).access,'test-access');}
+  finally {restarted.db.close();}
+  f.config.listings[id].items=[];
+  assert.deepEqual(await directory(),[]);
+  f.config.listings[id].items=listing.items;
+  const batch=f.batch([f.event('I:public','UPDATE')]);
+  assert.equal((await f.hook(batch)).status,200);
+  assert.deepEqual(await directory(),[]);
+  await f.hook(batch); await f.app.tick();
+  assert.equal((await directory()).length,1);
+  f.store.db.exec('UPDATE installs SET synced=1');
+  assert.deepEqual(await directory(),[]);
+});
+
+test('authentication and full batch validation precede all changes; uninstall purges tokens and directory',async t=>{
+  const f=fixture(t); await f.connect(); await f.app.tick();
+  const del=f.event('A:'+appId,'DELETE');
+  assert.equal((await f.hook(f.batch([del]),'incorrect')).status,401);
+  assert.equal((await f.hook({...f.batch([del]),appId:'OTHER'})).status,400);
+  assert.equal((await f.hook(f.batch([del,null]))).status,400);
+  const count=()=>f.store.db.prepare('SELECT count(*) AS n FROM installs').get().n;
+  assert.equal(count(),1);
+  await f.hook(f.batch([{...del,ts:1}]));
+  assert.equal(count(),1);
+  await f.hook(f.batch([del])); await f.hook(f.batch([del]));
+  assert.equal(count(),0);
+  await f.app.tick();
+  assert.deepEqual(await (await f.get('/api/public/directory')).json(),{restaurants:[]});
+});
+
+test('expired access rotates the stored token before reading inventory',async t=>{
+  const f=fixture(t); await f.connect();
+  f.store.db.prepare('UPDATE installs SET tokens=?').run(f.store.seal(id,{access:'expired',refresh:'previous',expires:1}));
+  await f.app.tick();
+  const call=f.calls.find(([path])=>path==='/oauth/v2/refresh');
+  assert.deepEqual(JSON.parse(call[1].body),{client_id:appId,refresh_token:'previous'});
+  assert.equal(f.store.unseal(id,f.store.db.prepare('SELECT tokens FROM installs').get().tokens).refresh,'test-refresh');
+});
+
+test('verification code is accepted only during explicit webhook setup',async t=>{
+  const f=fixture(t);
+  assert.equal((await f.hook({verificationCode:'fixture-code'},'')).status,401);
+  f.config.setup=true;
+  assert.equal((await f.hook({verificationCode:'fixture-code'},'')).status,200);
+  assert.equal(f.store.db.prepare('SELECT code FROM setup').get().code,'fixture-code');
+});
+
+test('sandbox authorizes on sandbox only; missing secrets and unsafe ordering URLs fail at startup',async t=>{
+  const f=fixture(t,{CLOVER_API_BASE:'https://apisandbox.dev.clover.com'});
+  assert.equal((await f.begin()).dest.origin,'https://sandbox.dev.clover.com');
+  assert.throws(()=>fixture(t,{CLOVER_TOKEN_KEY:''}));
+  assert.throws(()=>fixture(t,{ON2GO_LISTINGS:JSON.stringify({[id]:{...listing,orderUrl:'http://broken.invalid'}})}));
+});

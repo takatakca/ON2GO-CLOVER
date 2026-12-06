@@ -1,26 +1,33 @@
-# DEPLOY — ON2GO (`N4NYCJCZ17FF4`)
+# Déploiement du connecteur ON2GO
 
-État : brouillon au portail développeur, scaffold de code déposé dans ce dépôt le 2026-10-28. Voici exactement ce qui reste, pour la vague portail (aucun secret ici — noms de variables seulement).
+Application Clover Canada `N4NYCJCZ17FF4`. Le journal portail du 30 octobre 2026 indique une fiche en brouillon, les permissions Merchant Read et Inventory Read et les plans Free, Base 50 CAD, Premium 100 CAD et VIP 150 CAD. Vérifier les plans existants avant toute modification.
 
-## 1. Developer Dashboard (portail développeur Clover, compte 9KJ25ATT15TTW)
+## Hébergement
 
-- [ ] Ouvrir l'app `N4NYCJCZ17FF4` → vérifier nom, pays (Canada), type d'app.
-- [ ] **Permissions** à demander : Merchant R · Inventory R (articles publics seulement) (justifications dans `docs/listing/` quand un package existe).
-- [ ] **OAuth** : régler l'URL de redirection à `{APP_BASE_URL}/api/clover/connect/callback`.
-- [ ] **Webhooks** : régler l'URL à `{APP_BASE_URL}/api/clover/webhooks`, abonner les événements : I, M, A ; coller le `verificationCode` reçu au premier POST ; noter le code d'auth du webhook → variable `CLOVER_WEBHOOK_AUTH` (coffre/serveur, jamais ici).
-- [ ] **Facturation App Market** : créer les 3 plans d'abonnement — **Base 50 $/mois · Premium 100 $/mois · VIP 150 $/mois** (CAD) et y associer les fonctionnalités du README.
-- [ ] **Fiche marketplace** : téléverser description FR/EN + légaux depuis `docs/listing/` ; icône, couverture et captures (voir la liste de contrôle du package ; couvertures premium dans `~/workspace/clover-apps/assets-premium/` quand elles existent) ; vidéo de démo à tourner depuis le prototype.
+Utiliser le Dockerfile depuis la racine, port 3000, une seule instance active, avec un volume durable monté sur /data et accessible en écriture par UID 1000. Prévoir la sauvegarde SQLite cohérente et un essai de restauration avec la même clé de chiffrement. Terminer TLS au proxy. Passer le SHA Git réellement construit en argument SOURCE_COMMIT. Dans Coolify, activer l’inclusion du commit source. Conserver la vitrine on2go.ca servie par son dépôt et affecter une origine HTTPS dédiée au connecteur, ou configurer explicitement les routes au proxy en vérifiant les conflits. Le domaine de production du connecteur est à confirmer.
 
-## 2. Variables d'environnement (serveur de l'app — noms seulement)
+Configurer les valeurs de .env.example dans le coffre du service. CLOVER_TOKEN_KEY contient 32 octets aléatoires encodés en base64 et doit être conservée entre les déploiements. CLOVER_APP_ID est le client OAuth. CLOVER_CLIENT_ID est accepté comme alias. Le premier scaffold mentionnait DATABASE_URL sans implémentation. Le serveur utilise SQLite à ON2GO_DB_PATH. Pour le bac à sable, utiliser le client TE77CFFZC9394, les secrets correspondants, une base séparée et https://apisandbox.dev.clover.com.
 
-`CLOVER_APP_ID` (= `N4NYCJCZ17FF4`) · `CLOVER_CLIENT_ID` · `CLOVER_CLIENT_SECRET` · `CLOVER_WEBHOOK_AUTH` · `CLOVER_API_BASE` · `APP_BASE_URL` · `DATABASE_URL`
+ON2GO_LISTINGS associe en privé chaque marchand à ses renseignements approuvés. Une installation seule ne publie aucun article. Les heures, la cuisine, la marque et le lien sont fournis par le marchand. Les noms et les prix des plats disponibles sont lus dans Clover. Exemple fictif de structure :
 
-## 3. Test
+```json
+{"123456789ABCD":{"brand":"Restaurant exemple","kitchen":"Montréal","hours":"12 h–20 h","orderUrl":"https://example.invalid/commander","items":["ITEM_APPROUVE"]}}
+```
 
-- [ ] Installer l'app sur le marchand de test et compléter le flux OAuth (connect/start → callback).
-- [ ] Déclencher un événement de chaque type abonné et vérifier la réception au webhook (200, en-tête X-Clover-Auth validé).
-- [ ] Suivre les instructions de test du package (`docs/listing/PACKAGE.md`) pour la revue Clover.
+## Portail Clover
 
-## 4. Soumission
+1. Définir Site URL sur APP_BASE_URL, Alternate Launch Path sur /api/clover/connect/start et le retour OAuth sur /api/clover/connect/callback. Le serveur utilise le flux Code pour application confidentielle.
+2. Pour valider le webhook, démarrer temporairement avec CLOVER_VERIFY_WEBHOOK=true. Enregistrer /api/clover/webhooks au portail. Lire le code arrivé dans la table locale setup, uniquement dans la console privée du service. Après validation, affecter le code d’authentification de Clover à CLOVER_WEBHOOK_AUTH, désactiver le mode de vérification, redémarrer. La valeur de vérification et le secret des notifications ont des rôles distincts.
+3. Abonner I, M et A. Le service valide les notifications et enregistre le besoin de resynchronisation avant de répondre. La désinstallation supprime les jetons et la fiche. Le processus relit les fiches configurées au plus toutes les cinq minutes hors changements, retire immédiatement une fiche invalidée et exclut toute projection de plus de dix minutes.
+4. Configurer le proxy et la collecte de journaux pour exclure les requêtes OAuth complètes, les cookies et les en-têtes d’autorisation.
 
-- [ ] Soumettre pour révision seulement quand la fiche, les plans et les tests ci-dessus sont verts.
+## Preuves à recueillir
+
+- Depuis l’extérieur, GET /api/health doit retourner ON2GO-CLOVER et le SHA construit.
+- Installer l’app sur un établissement autorisé. Valider le nom, les articles approuvés, le prix en cents et le lien du marchand dans /api/public/directory. Ce flux propre au connecteur nécessite un arrimage explicite avec la vitrine.
+- Modifier un article de test dans Clover, constater la réception du webhook et la mise à jour du flux, puis remettre l’article à sa valeur initiale. Vérifier la désinstallation sur l’établissement de test et sa disparition du flux.
+- Pour l’App Market, compléter les éléments français et anglais, les captures et la vidéo, puis faire approuver les textes juridiques et renseigner les URL avant la soumission. Valider chaque prestation commerciale annoncée avant de l’activer.
+
+## Tests
+
+Node.js 24. Exécuter npm test. Le workflow Connector exécute ces tests, construit le conteneur et vérifie par HTTP son état, le répertoire vide et le début du parcours OAuth.

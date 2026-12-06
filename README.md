@@ -17,17 +17,21 @@ Chaque app a SES propres paliers. Base = le nécessaire essentiel · Premium = p
 - **Premium 100 $/mois** — + disponibilité synchronisée (articles épuisés retirés via webhooks Inventaire) ; plats vedettes par étiquettes ; tendances de classement publiques (agrégats sans données clients).
 - **VIP 150 $/mois** — full kit : commande directe complète branchée Food Hub (la commande devient une commande Clover) ; multi-succursales et multi-marques ; arrimage M4RKETING (offres publiques) et LOY4LTY (client reconnu par téléphone au checkout).
 
-Prix facturés via les plans d'abonnement du Clover App Market (à créer au portail — voir DEPLOY.md).
+Le journal du portail du 30 octobre confirme la création des plans. La disponibilité commerciale de chaque fonction reste à vérifier avec un marchand avant publication.
 
 ## Permissions Clover visées
 
 Merchant R · Inventory R (articles publics seulement)
 
+## Exécuter le connecteur
+
+Node.js 24, sans dépendances npm. Utiliser `npm test` pour la suite automatisée. Configurer les variables de .env.example et le volume persistant, puis lancer `npm start`. Le serveur fournit les routes OAuth et webhook, la projection des articles autorisés et /api/health. Voir [DEPLOY.md](DEPLOY.md) pour le portail, les données publiques et la vérification après déploiement.
+
 ## Structure
 
 - `docs/listing/` — fiche marketplace (description FR/EN) et textes légaux, depuis le package de soumission local (`~/workspace/clover-apps/`)
-- `app/api/clover/` — points d'entrée webhook + OAuth (scaffold, même patron que Food Hub)
-- `lib/clover/config.ts` — configuration par variables d'environnement (aucun secret dans le code)
+- `src/app.mjs` — routes OAuth, webhook et projection publique
+- `src/config.mjs`, `src/clover.mjs` et `src/store.mjs` — configuration, client Clover et stockage des installations
 - `config/app.config.json` — identité de l'app et paliers
 - `DEPLOY.md` — ce qui reste à faire, étape par étape, pour la vague portail
 
