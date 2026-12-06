@@ -12,10 +12,10 @@ const redirect = (location, state, age) => new Response(null, { status: 303,
 export function application(config, store, clover) {
   const { db, seal, unseal } = store;
   const busy = new Set();
-  const listing = id => Object.hasOwn(config.listings, id) ? config.listings[id] : null;
+  const brands = id => Object.hasOwn(config.listings, id) ? config.listings[id] : [];
 
   async function sync(id) {
-    if (busy.has(id) || !listing(id)) return;
+    if (busy.has(id) || !brands(id).length) return;
     busy.add(id);
     try {
       const row = db.prepare('SELECT * FROM installs WHERE id=?').get(id);
@@ -30,8 +30,9 @@ export function application(config, store, clover) {
       }
       const profile = await clover.merchant(id, tokens.access);
       if (profile.id !== id || typeof profile.name !== 'string') throw new Error('Unexpected merchant profile');
-      const dishes = await clover.menu(id, tokens.access, listing(id));
-      const snapshot = JSON.stringify({ name: profile.name, dishes, approved: hash(JSON.stringify(listing(id).items)).toString('hex') });
+      const itemIds = brands(id).flatMap(brand => brand.items);
+      const dishes = await clover.menu(id, tokens.access, itemIds);
+      const snapshot = JSON.stringify({ version: 2, name: profile.name, dishes });
       db.prepare('UPDATE installs SET snapshot=?, synced=? WHERE id=? AND revision=? AND tokens=?')
         .run(snapshot, Date.now(), id, row.revision, encrypted);
     } finally { busy.delete(id); }
@@ -116,14 +117,27 @@ export function application(config, store, clover) {
     }
     if (path === '/api/public/directory') {
       const restaurants = [];
+      const normalize = text => text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
+      const query = normalize((url.searchParams.get('q') || '').trim());
       for (const row of db.prepare('SELECT id,snapshot FROM installs WHERE snapshot IS NOT NULL AND synced>?').all(Date.now()-600000)) {
-        const entry = listing(row.id);
-        if (!entry) continue;
-        const {name,dishes,approved} = JSON.parse(row.snapshot);
-        if (approved !== hash(JSON.stringify(entry.items)).toString('hex')) continue;
-        restaurants.push({name, brand:entry.brand, kitchen:entry.kitchen, hours:entry.hours, orderUrl:entry.orderUrl, dishes});
+        const snapshot = JSON.parse(row.snapshot);
+        if (snapshot.version !== 2) continue;
+        for (const entry of brands(row.id)) {
+          const searchable = [snapshot.name, entry.brand, entry.kitchen].map(normalize);
+          if (query && !searchable.some(value => value.includes(query))) continue;
+          const allowed = new Set(entry.items);
+          const dishes = snapshot.dishes.filter(dish => allowed.has(dish.id))
+            .map(({name,priceCents}) => ({name,priceCents}));
+          restaurants.push({name:snapshot.name, brand:entry.brand, kitchen:entry.kitchen, hours:entry.hours,
+            orderUrl:entry.orderUrl, dishes});
+        }
       }
-      return json({restaurants});
+      const response = json({restaurants});
+      response.headers.set('vary','Origin');
+      const origin = req.headers.get('origin');
+      if (origin === 'https://on2go.ca' || origin === 'https://www.on2go.ca')
+        response.headers.set('access-control-allow-origin', origin);
+      return response;
     }
     if (path === '/' || path === '/connected') {
       const content = path === '/' ? '<a href="/api/clover/connect/start">Relier mon établissement Clover</a>' :

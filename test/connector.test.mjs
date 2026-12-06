@@ -95,9 +95,9 @@ test('approved and available dishes only; delivery is durable; stale data and re
   const restarted=openStore(f.path,f.config.key);
   try {assert.equal(restarted.unseal(id,restarted.db.prepare('SELECT tokens FROM installs').get().tokens).access,'test-access');}
   finally {restarted.db.close();}
-  f.config.listings[id].items=[];
-  assert.deepEqual(await directory(),[]);
-  f.config.listings[id].items=listing.items;
+  f.config.listings[id][0].items=[];
+  assert.deepEqual((await directory())[0].dishes,[]);
+  f.config.listings[id][0].items=listing.items;
   const batch=f.batch([f.event('I:public','UPDATE')]);
   assert.equal((await f.hook(batch)).status,200);
   assert.deepEqual(await directory(),[]);
@@ -145,4 +145,38 @@ test('sandbox authorizes on sandbox only; missing secrets and unsafe ordering UR
   assert.equal((await f.begin()).dest.origin,'https://sandbox.dev.clover.com');
   assert.throws(()=>fixture(t,{CLOVER_TOKEN_KEY:''}));
   assert.throws(()=>fixture(t,{ON2GO_LISTINGS:JSON.stringify({[id]:{...listing,orderUrl:'http://broken.invalid'}})}));
+});
+
+test('brands sharing one merchant expose only their approved dishes and can be found by kitchen or brand',async t=>{
+  const second={...listing,brand:'Café', kitchen:'Saint-Léonard', items:[]};
+  const f=fixture(t,{ON2GO_LISTINGS:JSON.stringify({[id]:[listing,second]})});
+  await f.connect(); await f.app.tick();
+  for (const term of ['cafe','saint-leonard']) {
+    const res=await f.get('/api/public/directory?q='+term,{origin:'https://on2go.ca'});
+    assert.equal(res.headers.get('access-control-allow-origin'),'https://on2go.ca');
+    const {restaurants}=await res.json();
+    assert.equal(restaurants.length,1);
+    assert.equal(restaurants[0].brand,'Café');
+    assert.deepEqual(restaurants[0].dishes,[]);
+  }
+  const other=await f.get('/api/public/directory?q=NDG',{origin:'https://example.invalid'});
+  assert.equal(other.headers.get('access-control-allow-origin'),null);
+  assert.deepEqual((await other.json()).restaurants[0].dishes,[{name:'Pizza',priceCents:1000}]);
+});
+
+test('only a Clover recovery-available response can trigger confidential token recovery',async t=>{
+  const {config}=fixture(t);
+  const paths=[];
+  const client=createClient(config,async(url,options)=>{
+    paths.push(new URL(url).pathname);
+    if (paths.length===1) return new Response(null,{status:401,headers:{'x-clover-recovery-available':'true'}});
+    assert.deepEqual(JSON.parse(options.body),{client_id:appId,client_secret:'fixture',recovery_token:'previous'});
+    return Response.json({access_token:'recovered',refresh_token:'new-fixture',access_token_expiration:2000000000});
+  });
+  assert.equal((await client.refresh('previous')).access,'recovered');
+  assert.deepEqual(paths,['/oauth/v2/refresh','/oauth/v2/recovery']);
+  let count=0;
+  const unavailable=createClient(config,async()=>{count++;return new Response(null,{status:503});});
+  await assert.rejects(unavailable.refresh('previous'));
+  assert.equal(count,1);
 });
