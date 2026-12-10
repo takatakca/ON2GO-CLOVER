@@ -12,7 +12,11 @@ assert.equal((await s.query('SELECT * FROM installs WHERE id=$1',[id])).rowCount
 await s.query('INSERT INTO installs(id,tokens,revision,connected) VALUES($1,$2,1,1)',[id,blob]);
 assert.deepEqual((await s.query('SELECT tokens FROM installs WHERE id=$1',[id])).rows[0].tokens,blob);
 await s.query('INSERT INTO challenges VALUES($1,$2)',['fixture',Date.now()+60000]);
-const results=await Promise.all([1,2].map(()=>s.query('DELETE FROM challenges WHERE state=$1 RETURNING state',['fixture'])));
+const second=await openPostgres(process.env.DATABASE_URL,randomBytes(32));
+ try {
+ const results=await Promise.all([s,second].map(instance=>instance.query('DELETE FROM challenges WHERE state=$1 RETURNING state',['fixture'])));
 assert.equal(results.reduce((n,r)=>n+r.rowCount,0),1);
+ }finally{await second.close();}
+ await s.query('DELETE FROM installs WHERE id=$1',[id]);
 }finally{await s.close();}
 });
