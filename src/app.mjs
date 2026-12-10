@@ -30,7 +30,7 @@ export function application(config, store, clover) {
         encrypted = next;
       }
       return {row,tokens,encrypted};
-      });
+      },{merchant:id});
       if(!refreshed)return;
       const {row,tokens,encrypted}=refreshed;
       const profile = await clover.merchant(id, tokens.access);
