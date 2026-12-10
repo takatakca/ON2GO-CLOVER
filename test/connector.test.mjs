@@ -211,3 +211,26 @@ test('rotated token survives menu failure and retry from another instance',async
  assert.ok((await second.query('SELECT snapshot FROM installs WHERE id=$1',[id])).rows[0].snapshot);
  }finally{await second.close();}
 });
+
+test('a blocked refresh for merchant A does not block merchant B on another instance',async t=>{
+ const other='ABCDEFGHIJKLM';
+ const f=await fixture(t,{ON2GO_LISTINGS:JSON.stringify({[id]:listing,[other]:{...listing,brand:'Other'}})});
+ const second=await openPostgres(f.path.href,f.config.key);
+ let release,entered;
+ const gate=new Promise(resolve=>{release=resolve;});
+ const started=new Promise(resolve=>{entered=resolve;});
+ const expired=merchant=>f.store.seal(merchant,{access:'expired',refresh:merchant,expires:1});
+ await f.store.query('INSERT INTO installs(id,tokens,revision,connected,synced) VALUES($1,$2,1,1,0),($3,$4,1,1,$5)',[id,expired(id),other,expired(other),Date.now()]);
+ const client={refresh:async token=>{if(token===id){entered();await gate;}return {access:'access-'+token,refresh:'new-'+token,expires:Math.floor(Date.now()/1000)+3600};},merchant:async merchant=>({id:merchant,name:merchant}),menu:async()=>[]};
+ const a=application({...f.config,listings:{[id]:f.config.listings[id]}},f.store,client);
+ const b=application({...f.config,listings:{[other]:f.config.listings[other]}},second,client);
+ let work,timer;
+ try{
+ work=a.tick();await started;
+ await second.query('UPDATE installs SET synced=0 WHERE id=$1',[other]);
+ await Promise.race([b.tick(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('merchant B blocked by A')),2000);})]);
+ const row=(await second.query('SELECT tokens FROM installs WHERE id=$1',[other])).rows[0];
+ assert.equal(second.unseal(other,row.tokens).refresh,'new-'+other);
+ assert.equal(f.store.unseal(id,(await f.store.query('SELECT tokens FROM installs WHERE id=$1',[id])).rows[0].tokens).refresh,id);
+ }finally{clearTimeout(timer);release();await work;await second.close();}
+});
