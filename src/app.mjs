@@ -18,14 +18,15 @@ export function application(config, store, clover) {
     if (busy.has(id) || !brands(id).length) return;
     busy.add(id);
     try {
-      const row = (await sql('SELECT * FROM installs WHERE id=$1',[id])).rows[0];
+      await transaction(async c=>{
+      const row = (await c.query('SELECT * FROM installs WHERE id=$1 FOR UPDATE',[id])).rows[0];
       if (!row) return;
       let tokens = unseal(id, row.tokens);
       let encrypted = row.tokens;
       if (tokens.expires * 1000 <= Date.now() + 60000) {
         tokens = await clover.refresh(tokens.refresh);
         const next = seal(id, tokens);
-        if (!(await sql('UPDATE installs SET tokens=$1 WHERE id=$2 AND tokens=$3',[next,id,encrypted])).rowCount) return;
+        if (!(await c.query('UPDATE installs SET tokens=$1 WHERE id=$2 AND tokens=$3',[next,id,encrypted])).rowCount) return;
         encrypted = next;
       }
       const profile = await clover.merchant(id, tokens.access);
@@ -33,7 +34,8 @@ export function application(config, store, clover) {
       const itemIds = brands(id).flatMap(brand => brand.items);
       const dishes = await clover.menu(id, tokens.access, itemIds);
       const snapshot = JSON.stringify({ version: 2, name: profile.name, dishes });
-      await sql('UPDATE installs SET snapshot=$1,synced=$2 WHERE id=$3 AND revision=$4 AND tokens=$5',[snapshot,Date.now(),id,row.revision,encrypted]);
+      await c.query('UPDATE installs SET snapshot=$1,synced=$2 WHERE id=$3 AND revision=$4 AND tokens=$5',[snapshot,Date.now(),id,row.revision,encrypted]);
+      });
     } finally { busy.delete(id); }
   }
 
