@@ -19,4 +19,4 @@ jobs:
         with:
           node-version: '24'
       - run: npm install --ignore-scripts
-      - run: node --test test/postgres.test.mjs
+      - run: npm test
