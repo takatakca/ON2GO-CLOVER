@@ -20,3 +20,32 @@ assert.equal(results.reduce((n,r)=>n+r.rowCount,0),1);
  await s.query('DELETE FROM installs WHERE id=$1',[id]);
 }finally{await s.close();}
 });
+
+test('offline SQLite import preserves all four nonempty tables and encrypted bytes',async t=>{
+ const {openStore}=await import('../src/store.mjs');
+ const {mkdtempSync,rmSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {execFileSync}=await import('node:child_process');
+ const dir=mkdtempSync(join(tmpdir(),'clover-import-'));
+ const key=randomBytes(32), path=join(dir,'source.sqlite'), id='ABCDEFGHIJKLM';
+ const source=openStore(path,key);
+ const blob=source.seal(id,{access:'fixture',refresh:'fixture-refresh'});
+ source.db.prepare('INSERT INTO installs(id,tokens,revision,connected) VALUES(?,?,1,1)').run(id,blob);
+ source.db.prepare('INSERT INTO removals VALUES (?,?)').run('XXXXXXXXXXXXX',2);
+ source.db.prepare('INSERT INTO challenges VALUES (?,?)').run('import-fixture',Date.now()+60000);
+ source.db.prepare('INSERT INTO setup VALUES (1,?)').run('fixture-code');
+ source.db.close();
+ const admin=await openPostgres(process.env.DATABASE_URL,key);
+ const schema='import_'+randomBytes(8).toString('hex');
+ await admin.query('CREATE SCHEMA '+schema);
+ const url=new URL(process.env.DATABASE_URL);url.searchParams.set('options','-c search_path='+schema);
+ const target=await openPostgres(url.href,key);
+ try{
+ const run=()=>execFileSync(process.execPath,['scripts/import-sqlite.mjs',path],{env:{...process.env,DATABASE_URL:url.href,CLOVER_TOKEN_KEY:key.toString('base64')}});
+ run();
+ for(const table of ['installs','removals','challenges','setup'])assert.equal(Number((await target.query('SELECT count(*) FROM '+table)).rows[0].count),1);
+ assert.deepEqual((await target.query('SELECT tokens FROM installs')).rows[0].tokens,blob);
+ assert.throws(run);
+ }finally{await target.close();await admin.query('DROP SCHEMA '+schema+' CASCADE');await admin.close();rmSync(dir,{recursive:true,force:true});}
+});
