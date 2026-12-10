@@ -195,3 +195,19 @@ test('two connector instances refresh an expired merchant token only once',async
  assert.equal(f.store.unseal(id,(await f.store.query('SELECT tokens FROM installs')).rows[0].tokens).refresh,'test-refresh');
  }finally{await second.close();}
 });
+
+test('rotated token survives menu failure and retry from another instance',async t=>{
+ const f=await fixture(t); await f.connect();
+ await f.store.query('UPDATE installs SET tokens=$1',[f.store.seal(id,{access:'expired',refresh:'previous',expires:1})]);
+ const failing=application(f.config,f.store,{...f.client,menu:async()=>{throw Error('fixture menu failure');}});
+ await failing.tick();
+ const second=await openPostgres(f.path.href,f.config.key);
+ try{
+ const row=(await second.query('SELECT tokens,snapshot FROM installs WHERE id=$1',[id])).rows[0];
+ assert.equal(second.unseal(id,row.tokens).refresh,'test-refresh');
+ assert.equal(row.snapshot,null);
+ await application(f.config,second,f.client).tick();
+ assert.equal(f.calls.filter(([path])=>path==='/oauth/v2/refresh').length,1);
+ assert.ok((await second.query('SELECT snapshot FROM installs WHERE id=$1',[id])).rows[0].snapshot);
+ }finally{await second.close();}
+});
