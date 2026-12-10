@@ -5,22 +5,26 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configuration } from '../src/config.mjs';
-import { openStore } from '../src/store.mjs';
+import { openPostgres } from '../src/postgres.mjs';
+import pg from 'pg';
 import { createClient } from '../src/clover.mjs';
 import { application } from '../src/app.mjs';
 
 const id = '123456789ABCD', appId='N4NYCJCZ17FF4';
 const listing = {brand:'Restaurant', kitchen:'NDG', hours:'12–20', orderUrl:'https://example.invalid/order',
   items:['public','unavailable','hidden']};
-function fixture(t, overrides = {}) {
+async function fixture(t, overrides = {}) {
   const env = {APP_BASE_URL:'https://example.invalid', CLOVER_APP_ID:appId, CLOVER_CLIENT_SECRET:'fixture',
     CLOVER_WEBHOOK_AUTH:'fixture-auth',CLOVER_TOKEN_KEY:randomBytes(32).toString('base64'),
     ON2GO_LISTINGS:JSON.stringify({[id]:listing}), ...overrides};
   const config = configuration(env);
-  const dir = mkdtempSync(join(tmpdir(),'on2go-'));
-  const path = join(dir,'app.sqlite');
-  const store = openStore(path,config.key);
-  t.after(() => {store.db.close();rmSync(dir,{recursive:true,force:true});});
+  const admin=new pg.Pool({connectionString:process.env.DATABASE_URL});
+  const schema='test_'+randomBytes(12).toString('hex');
+  await admin.query('CREATE SCHEMA '+schema);
+  const path=new URL(process.env.DATABASE_URL);
+  path.searchParams.set('options','-c search_path='+schema);
+  const store=await openPostgres(path.href,config.key);
+  t.after(async()=>{await store.close();await admin.query('DROP SCHEMA '+schema+' CASCADE');await admin.end();});
   const calls = [];
   const client = createClient(config, async (url, options) => {
     const route = new URL(url);
@@ -58,7 +62,7 @@ function fixture(t, overrides = {}) {
 }
 
 test('production OAuth binds a browser, consumes state once and verifies the merchant before persistence',async t=>{
-  const f=fixture(t);
+  const f=await fixture(t);
   const {dest,cookie,callback}=await f.begin();
   assert.equal(dest.origin,'https://www.clover.com');
   assert.equal(dest.searchParams.get('redirect_uri'),f.config.origin+'/api/clover/connect/callback');
@@ -68,7 +72,7 @@ test('production OAuth binds a browser, consumes state once and verifies the mer
   const headers={cookie:cookie.split(';')[0]};
   assert.equal((await f.get(callback,headers)).status,303);
   assert.equal((await f.get(callback,headers)).status,400);
-  const row=f.store.db.prepare('SELECT * FROM installs').get();
+  const row=(await f.store.query('SELECT * FROM installs')).rows[0];
   assert.ok(!Buffer.from(row.tokens).includes('test-access'));
   assert.equal(f.store.unseal(id,row.tokens).refresh,'test-refresh');
   assert.equal(f.calls[0][0],'/oauth/v2/token');
@@ -76,25 +80,25 @@ test('production OAuth binds a browser, consumes state once and verifies the mer
 });
 
 test('empty, expired and mismatched merchant callbacks leave no connection',async t=>{
-  const f=fixture(t);
+  const f=await fixture(t);
   assert.equal((await f.get('/api/clover/connect/callback')).status,400);
   const first=await f.begin();
-  f.store.db.exec('UPDATE challenges SET expires=0');
+  await f.store.query('UPDATE challenges SET expires=0');
   assert.equal((await f.get(first.callback,{cookie:first.cookie.split(';')[0]})).status,400);
   const second=await f.begin();
   assert.equal((await f.get(second.callback.replace(id,'XXXXXXXXXXXXX'),{cookie:second.cookie.split(';')[0]})).status,403);
-  assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM installs').get().n,0);
+  assert.equal(Number((await f.store.query('SELECT count(*) AS n FROM installs')).rows[0].n),0);
 });
 
 test('approved and available dishes only; delivery is durable; stale data and revoked approvals disappear',async t=>{
-  const f=fixture(t);
+  const f=await fixture(t);
   await f.connect(); await f.app.tick();
   const directory=async()=>(await (await f.get('/api/public/directory')).json()).restaurants;
   assert.deepEqual(await directory(),[{name:'Restaurant',brand:listing.brand,kitchen:'NDG',hours:'12–20',
     orderUrl:listing.orderUrl,dishes:[{name:'Pizza',priceCents:1000}]}]);
-  const restarted=openStore(f.path,f.config.key);
-  try {assert.equal(restarted.unseal(id,restarted.db.prepare('SELECT tokens FROM installs').get().tokens).access,'test-access');}
-  finally {restarted.db.close();}
+  const restarted=await openPostgres(f.path.href,f.config.key);
+  try {assert.equal(restarted.unseal(id,(await restarted.query('SELECT tokens FROM installs')).rows[0].tokens).access,'test-access');}
+  finally {await restarted.close();}
   f.config.listings[id][0].items=[];
   assert.deepEqual((await directory())[0].dishes,[]);
   f.config.listings[id][0].items=listing.items;
@@ -103,53 +107,53 @@ test('approved and available dishes only; delivery is durable; stale data and re
   assert.deepEqual(await directory(),[]);
   await f.hook(batch); await f.app.tick();
   assert.equal((await directory()).length,1);
-  f.store.db.exec('UPDATE installs SET synced=1');
+  await f.store.query('UPDATE installs SET synced=1');
   assert.deepEqual(await directory(),[]);
 });
 
 test('authentication and full batch validation precede all changes; uninstall purges tokens and directory',async t=>{
-  const f=fixture(t); await f.connect(); await f.app.tick();
+  const f=await fixture(t); await f.connect(); await f.app.tick();
   const del=f.event('A:'+appId,'DELETE');
   assert.equal((await f.hook(f.batch([del]),'incorrect')).status,401);
   assert.equal((await f.hook({...f.batch([del]),appId:'OTHER'})).status,400);
   assert.equal((await f.hook(f.batch([del,null]))).status,400);
-  const count=()=>f.store.db.prepare('SELECT count(*) AS n FROM installs').get().n;
-  assert.equal(count(),1);
+  const count=async()=>Number((await f.store.query('SELECT count(*) AS n FROM installs')).rows[0].n);
+  assert.equal(await count(),1);
   await f.hook(f.batch([{...del,ts:1}]));
-  assert.equal(count(),1);
+  assert.equal(await count(),1);
   await f.hook(f.batch([del])); await f.hook(f.batch([del]));
-  assert.equal(count(),0);
+  assert.equal(await count(),0);
   await f.app.tick();
   assert.deepEqual(await (await f.get('/api/public/directory')).json(),{restaurants:[]});
 });
 
 test('expired access rotates the stored token before reading inventory',async t=>{
-  const f=fixture(t); await f.connect();
-  f.store.db.prepare('UPDATE installs SET tokens=?').run(f.store.seal(id,{access:'expired',refresh:'previous',expires:1}));
+  const f=await fixture(t); await f.connect();
+  await f.store.query('UPDATE installs SET tokens=$1',[f.store.seal(id,{access:'expired',refresh:'previous',expires:1})]);
   await f.app.tick();
   const call=f.calls.find(([path])=>path==='/oauth/v2/refresh');
   assert.deepEqual(JSON.parse(call[1].body),{client_id:appId,refresh_token:'previous'});
-  assert.equal(f.store.unseal(id,f.store.db.prepare('SELECT tokens FROM installs').get().tokens).refresh,'test-refresh');
+  assert.equal(f.store.unseal(id,(await f.store.query('SELECT tokens FROM installs')).rows[0].tokens).refresh,'test-refresh');
 });
 
 test('verification code is accepted only during explicit webhook setup',async t=>{
-  const f=fixture(t);
+  const f=await fixture(t);
   assert.equal((await f.hook({verificationCode:'fixture-code'},'')).status,401);
   f.config.setup=true;
   assert.equal((await f.hook({verificationCode:'fixture-code'},'')).status,200);
-  assert.equal(f.store.db.prepare('SELECT code FROM setup').get().code,'fixture-code');
+  assert.equal((await f.store.query('SELECT code FROM setup')).rows[0].code,'fixture-code');
 });
 
 test('sandbox authorizes on sandbox only; missing secrets and unsafe ordering URLs fail at startup',async t=>{
-  const f=fixture(t,{CLOVER_API_BASE:'https://apisandbox.dev.clover.com'});
+  const f=await fixture(t,{CLOVER_API_BASE:'https://apisandbox.dev.clover.com'});
   assert.equal((await f.begin()).dest.origin,'https://sandbox.dev.clover.com');
-  assert.throws(()=>fixture(t,{CLOVER_TOKEN_KEY:''}));
-  assert.throws(()=>fixture(t,{ON2GO_LISTINGS:JSON.stringify({[id]:{...listing,orderUrl:'http://broken.invalid'}})}));
+  await assert.rejects(()=>fixture(t,{CLOVER_TOKEN_KEY:''}));
+  await assert.rejects(()=>fixture(t,{ON2GO_LISTINGS:JSON.stringify({[id]:{...listing,orderUrl:'http://broken.invalid'}})}));
 });
 
 test('brands sharing one merchant expose only their approved dishes and can be found by kitchen or brand',async t=>{
   const second={...listing,brand:'Café', kitchen:'Saint-Léonard', items:[]};
-  const f=fixture(t,{ON2GO_LISTINGS:JSON.stringify({[id]:[listing,second]})});
+  const f=await fixture(t,{ON2GO_LISTINGS:JSON.stringify({[id]:[listing,second]})});
   await f.connect(); await f.app.tick();
   for (const term of ['cafe','saint-leonard']) {
     const res=await f.get('/api/public/directory?q='+term,{origin:'https://on2go.ca'});
@@ -165,7 +169,7 @@ test('brands sharing one merchant expose only their approved dishes and can be f
 });
 
 test('only a Clover recovery-available response can trigger confidential token recovery',async t=>{
-  const {config}=fixture(t);
+  const {config}=await fixture(t);
   const paths=[];
   const client=createClient(config,async(url,options)=>{
     paths.push(new URL(url).pathname);
