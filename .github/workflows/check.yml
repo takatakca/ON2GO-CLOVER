@@ -38,7 +38,7 @@ jobs:
             restored=$(docker exec ${{ job.services.postgres.id }} psql -U postgres -d restored -Atc "SELECT count(*) FROM $table")
             test "$original" = "$restored"
           done
-          test "$(docker exec ${{ job.services.postgres.id }} psql -U postgres -d restored -Atc \"SELECT encode(tokens,'hex') FROM installs WHERE id='BACKUPFIXTURE'\")" = 010203
+          test "$(docker exec ${{ job.services.postgres.id }} psql -U postgres -d restored -Atc "SELECT encode(tokens,'hex') FROM installs WHERE id='BACKUPFIXTURE'")" = 010203
           docker exec ${{ job.services.postgres.id }} psql -U postgres -d connector -c 'TRUNCATE installs,removals,challenges,setup'
       - name: Build and exercise the production image
         shell: bash
