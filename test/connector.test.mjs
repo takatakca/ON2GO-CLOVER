@@ -184,3 +184,14 @@ test('only a Clover recovery-available response can trigger confidential token r
   await assert.rejects(unavailable.refresh('previous'));
   assert.equal(count,1);
 });
+
+test('two connector instances refresh an expired merchant token only once',async t=>{
+ const f=await fixture(t); await f.connect();
+ await f.store.query('UPDATE installs SET tokens=$1',[f.store.seal(id,{access:'expired',refresh:'previous',expires:1})]);
+ const second=await openPostgres(f.path.href,f.config.key);
+ try{
+ await Promise.all([f.app.tick(),application(f.config,second,f.client).tick()]);
+ assert.equal(f.calls.filter(([path])=>path==='/oauth/v2/refresh').length,1);
+ assert.equal(f.store.unseal(id,(await f.store.query('SELECT tokens FROM installs')).rows[0].tokens).refresh,'test-refresh');
+ }finally{await second.close();}
+});
