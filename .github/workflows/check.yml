@@ -5,19 +5,35 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: connector
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:fixture@localhost:5432/connector
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: npm install --ignore-scripts
       - run: npm test
+      - run: npm install --package-lock-only --ignore-scripts
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-lock
+          path: package-lock.json
       - name: Build and exercise the production image
         shell: bash
         run: |
           set -eu
           docker build --build-arg SOURCE_COMMIT="$GITHUB_SHA" -t on2go .
-          docker run -d --name service -p 127.0.0.1:3100:3000 \
-            -e APP_BASE_URL=https://example.invalid -e CLOVER_APP_ID=fixture \
+          docker run -d --name service --network host \
+            -e PORT=3100 -e DATABASE_URL="$DATABASE_URL" -e APP_BASE_URL=https://example.invalid -e CLOVER_APP_ID=fixture \
             -e CLOVER_CLIENT_SECRET=fixture -e CLOVER_WEBHOOK_AUTH=fixture \
             -e CLOVER_TOKEN_KEY="$(openssl rand -base64 32)" on2go
           curl --retry 15 --retry-all-errors --retry-delay 1 -fsS http://localhost:3100/api/health | jq -e --arg sha "$GITHUB_SHA" '.ok and .release == $sha'
