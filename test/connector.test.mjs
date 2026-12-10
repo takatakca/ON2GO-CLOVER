@@ -234,3 +234,51 @@ test('a blocked refresh for merchant A does not block merchant B on another inst
  assert.equal(f.store.unseal(id,(await f.store.query('SELECT tokens FROM installs WHERE id=$1',[id])).rows[0].tokens).refresh,id);
  }finally{clearTimeout(timer);release();await work;await second.close();}
 });
+
+test('uninstall during in-flight inventory cannot resurrect a removed merchant',async t=>{
+ const f=await fixture(t);await f.connect();
+ const second=await openPostgres(f.path.href,f.config.key);
+ let release,entered;
+ const gate=new Promise(r=>{release=r;});const started=new Promise(r=>{entered=r;});
+ const worker=application(f.config,second,{...f.client,menu:async()=>{entered();await gate;return [];}});
+ let work;
+ try{
+ work=worker.tick();await started;
+ assert.equal((await f.hook(f.batch([f.event('A:'+appId,'DELETE',Date.now()+1)]))).status,200);
+ release();await work;
+ assert.equal((await second.query('SELECT id FROM installs WHERE id=$1',[id])).rowCount,0);
+ assert.deepEqual(await (await f.get('/api/public/directory')).json(),{restaurants:[]});
+ }finally{release();await work;await second.close();}
+});
+test('reconnect during in-flight inventory prevents stale snapshot overwrite',async t=>{
+ const f=await fixture(t);await f.connect();
+ const second=await openPostgres(f.path.href,f.config.key);
+ let release,entered;
+ const gate=new Promise(r=>{release=r;});const started=new Promise(r=>{entered=r;});
+ const worker=application(f.config,second,{...f.client,menu:async()=>{entered();await gate;return [{id:'public',name:'STALE',priceCents:1}];}});
+ let work;
+ try{
+ work=worker.tick();await started;
+ assert.equal((await f.connect()).status,303);
+ release();await work;
+ const row=(await second.query('SELECT revision,snapshot FROM installs WHERE id=$1',[id])).rows[0];
+ assert.equal(row.revision,2);assert.equal(row.snapshot,null);
+ await f.app.tick();
+ assert.equal((await (await f.get('/api/public/directory')).json()).restaurants[0].dishes[0].name,'Pizza');
+ }finally{release();await work;await second.close();}
+});
+test('uninstall waits for in-flight token rotation and removes rotated credentials',async t=>{
+ const f=await fixture(t);await f.connect();
+ await f.store.query('UPDATE installs SET tokens=$1',[f.store.seal(id,{access:'expired',refresh:'previous',expires:1})]);
+ const second=await openPostgres(f.path.href,f.config.key);
+ let release,entered;
+ const gate=new Promise(r=>{release=r;});const started=new Promise(r=>{entered=r;});
+ const worker=application(f.config,second,{...f.client,refresh:async token=>{entered();await gate;return f.client.refresh(token);}});
+ let work,removal;
+ try{
+ work=worker.tick();await started;
+ removal=f.hook(f.batch([f.event('A:'+appId,'DELETE',Date.now()+1)]));
+ release();assert.equal((await removal).status,200);await work;
+ assert.equal((await second.query('SELECT id FROM installs WHERE id=$1',[id])).rowCount,0);
+ }finally{release();await Promise.allSettled([work,removal]);await second.close();}
+});
