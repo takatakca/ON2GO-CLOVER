@@ -27,6 +27,17 @@ jobs:
         with:
           name: dependency-lock
           path: package-lock.json
+      - name: Backup and restore PostgreSQL fixture
+        run: |
+          set -eu
+          docker exec ${{ job.services.postgres.id }} pg_dump -U postgres -Fc connector > /tmp/connector.dump
+          docker exec ${{ job.services.postgres.id }} createdb -U postgres restored
+          docker exec -i ${{ job.services.postgres.id }} pg_restore -U postgres -d restored --exit-on-error < /tmp/connector.dump
+          for table in installs removals challenges setup; do
+            original=$(docker exec ${{ job.services.postgres.id }} psql -U postgres -d connector -Atc "SELECT count(*) FROM $table")
+            restored=$(docker exec ${{ job.services.postgres.id }} psql -U postgres -d restored -Atc "SELECT count(*) FROM $table")
+            test "$original" = "$restored"
+          done
       - name: Build and exercise the production image
         shell: bash
         run: |
