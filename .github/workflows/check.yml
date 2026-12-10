@@ -29,6 +29,7 @@ jobs:
       - name: Backup and restore PostgreSQL fixture
         run: |
           set -eu
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -d connector -v ON_ERROR_STOP=1 -c "INSERT INTO installs(id,tokens,revision,connected) VALUES ('BACKUPFIXTURE',decode('010203','hex'),1,1); INSERT INTO removals VALUES ('BACKUPFIXTURE',2); INSERT INTO challenges VALUES ('backup-fixture',123); INSERT INTO setup VALUES (1,'fixture')"
           docker exec ${{ job.services.postgres.id }} pg_dump -U postgres -Fc connector > /tmp/connector.dump
           docker exec ${{ job.services.postgres.id }} createdb -U postgres restored
           docker exec -i ${{ job.services.postgres.id }} pg_restore -U postgres -d restored --exit-on-error < /tmp/connector.dump
@@ -37,6 +38,8 @@ jobs:
             restored=$(docker exec ${{ job.services.postgres.id }} psql -U postgres -d restored -Atc "SELECT count(*) FROM $table")
             test "$original" = "$restored"
           done
+          test "$(docker exec ${{ job.services.postgres.id }} psql -U postgres -d restored -Atc \"SELECT encode(tokens,'hex') FROM installs WHERE id='BACKUPFIXTURE'\")" = 010203
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -d connector -c 'TRUNCATE installs,removals,challenges,setup'
       - name: Build and exercise the production image
         shell: bash
         run: |
