@@ -48,7 +48,7 @@ test('PostgreSQL transactions, CAS, replay and persistence', {skip:!process.env.
       throw new Error('fixture rollback');
     }));
     assert.equal(Number((await store.installation(id)).synced),0);
-    await assert.rejects(store.webhook([[id,[{objectId:'A:x',type:'DELETE',ts:200}]],[null,[{objectId:'A:x',type:'DELETE',ts:200}]]]]));
+    await assert.rejects(store.webhook([[id,[{objectId:'A:x',type:'DELETE',ts:200}]],[null,[{objectId:'A:x',type:'DELETE',ts:200}]]]));
     assert.ok(await store.installation(id));
     await store.close(); store = postgresStore(connect(),key);
     assert.deepEqual((await store.installation(id)).tokens,next);
