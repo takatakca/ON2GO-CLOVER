@@ -4,9 +4,9 @@ Application Clover Canada `N4NYCJCZ17FF4`. Le journal portail du 30 octobre 2026
 
 ## Hébergement
 
-Utiliser le Dockerfile depuis la racine, port 3000, une seule instance active, avec un volume durable monté sur /data et accessible en écriture par UID 1000. Prévoir la sauvegarde SQLite cohérente et un essai de restauration avec la même clé de chiffrement. Terminer TLS au proxy. Passer le SHA Git réellement construit en argument SOURCE_COMMIT. Dans Coolify, activer l’inclusion du commit source. Conserver la vitrine on2go.ca servie par son dépôt et affecter une origine HTTPS dédiée au connecteur, ou configurer explicitement les routes au proxy en vérifiant les conflits. Le domaine de production du connecteur est à confirmer.
+Candidat PostgreSQL uniquement, non autorisé en production. Utiliser le Dockerfile depuis la racine, port 3000, avec une base PostgreSQL dédiée, durable et sauvegardée. Appliquer explicitement migrations/001_connector.sql avant le démarrage. Conserver hors ligne la sauvegarde SQLite cohérente et la même clé de chiffrement. Voir docs/POSTGRES-CUTOVER.md. Terminer TLS au proxy. Passer le SHA Git réellement construit en argument SOURCE_COMMIT. Dans Coolify, activer l’inclusion du commit source. Conserver la vitrine on2go.ca servie par son dépôt et affecter une origine HTTPS dédiée au connecteur, ou configurer explicitement les routes au proxy en vérifiant les conflits. Le domaine de production du connecteur est à confirmer.
 
-Configurer les valeurs de .env.example dans le coffre du service. CLOVER_TOKEN_KEY contient 32 octets aléatoires encodés en base64 et doit être conservée entre les déploiements. CLOVER_APP_ID est le client OAuth. CLOVER_CLIENT_ID est accepté comme alias. Le premier scaffold mentionnait DATABASE_URL sans implémentation. Le serveur utilise SQLite à ON2GO_DB_PATH. Pour le bac à sable, utiliser le client TE77CFFZC9394, les secrets correspondants, une base séparée et https://apisandbox.dev.clover.com.
+Configurer les valeurs de .env.example dans le coffre du service. CLOVER_TOKEN_KEY contient 32 octets aléatoires encodés en base64 et doit être conservée entre les déploiements. CLOVER_APP_ID est le client OAuth. CLOVER_CLIENT_ID est accepté comme alias. DATABASE_URL est obligatoire et doit désigner PostgreSQL. SQLite reste uniquement la source de migration hors ligne et un outil de tests; ON2GO_DB_PATH ne sélectionne pas le moteur de production. Pour le bac à sable, utiliser le client TE77CFFZC9394, les secrets correspondants, une base séparée et https://apisandbox.dev.clover.com.
 
 ON2GO_LISTINGS associe en privé chaque marchand à ses renseignements approuvés. Une installation seule ne publie aucun article. Les heures, la cuisine, la marque et le lien sont fournis par le marchand. Les noms et les prix des plats disponibles sont lus dans Clover. Exemple fictif de structure :
 
@@ -17,7 +17,7 @@ ON2GO_LISTINGS associe en privé chaque marchand à ses renseignements approuvé
 ## Portail Clover
 
 1. Définir Site URL sur APP_BASE_URL, Alternate Launch Path sur /api/clover/connect/start et le retour OAuth sur /api/clover/connect/callback. Le serveur utilise le flux Code pour application confidentielle.
-2. Pour valider le webhook, démarrer temporairement avec CLOVER_VERIFY_WEBHOOK=true. Enregistrer /api/clover/webhooks au portail. Lire le code arrivé dans la table locale setup, uniquement dans la console privée du service. Après validation, affecter le code d’authentification de Clover à CLOVER_WEBHOOK_AUTH, désactiver le mode de vérification, redémarrer. La valeur de vérification et le secret des notifications ont des rôles distincts.
+2. Pour valider le webhook, démarrer temporairement avec CLOVER_VERIFY_WEBHOOK=true. Enregistrer /api/clover/webhooks au portail. Lire le code arrivé dans la table PostgreSQL setup, uniquement dans la console privée du service. Après validation, affecter le code d’authentification de Clover à CLOVER_WEBHOOK_AUTH, désactiver le mode de vérification, redémarrer. La valeur de vérification et le secret des notifications ont des rôles distincts.
 3. Abonner I, M et A. Le service valide les notifications et enregistre le besoin de resynchronisation avant de répondre. La désinstallation supprime les jetons et la fiche. Le processus relit les fiches configurées au plus toutes les cinq minutes hors changements, retire immédiatement une fiche invalidée et exclut toute projection de plus de dix minutes.
 4. Configurer le proxy et la collecte de journaux pour exclure les requêtes OAuth complètes, les cookies et les en-têtes d’autorisation.
 
@@ -30,7 +30,7 @@ ON2GO_LISTINGS associe en privé chaque marchand à ses renseignements approuvé
 
 ## Tests
 
-Node.js 24. Exécuter npm test. Le workflow Connector exécute ces tests, construit le conteneur et vérifie par HTTP son état, le répertoire vide et le début du parcours OAuth.
+Node.js 24. Exécuter npm test. Le workflow PostgreSQL validation a réussi 9/9 tests sur 1a4acda (49006618963). Le workflow Connector a réussi les tests applicatifs, mais échoue au démarrage HTTP (49006619052) : DATABASE_URL et service PostgreSQL manquent dans son environnement. Ne pas modifier ce workflow sans autorisation explicite. Une CI verte complète et un essai pg_dump/pg_restore restent obligatoires avant la bascule.
 
 Pour plusieurs marques dans une cuisine Clover, la valeur associée au marchand peut aussi être une liste de fiches. Chaque fiche conserve ses propres articles autorisés, son lien, ses heures et son nom de marque. Une requête GET /api/public/directory?q=terme filtre sur la marque, l’établissement ou la cuisine, sans égard aux accents ni à la casse. La vitrine on2go.ca et son alias www peuvent lire ce flux dans le navigateur. Le flux exclut les identifiants Clover.
 

@@ -1,30 +1,20 @@
-# PostgreSQL migration workstream (draft, not production-ready)
+# PostgreSQL migration workstream — candidate, NO-GO LIVE
 
-Branch: `feat/postgres-schema-20261211`
-Base: `5ab9ffa10ba499db40a619c6433106138e8883cb`
-Schema commit: `df7dab4b3e59775a58b3b9ffc51b1bceb4a5ef14`
+Branch: feat/postgres-schema-20261211
+Verified application SHA: 1a4acda97c475d23b3bc049262181a2b8d82bec9
+Base: 5ab9ffa10ba499db40a619c6433106138e8883cb
 
-## Scope delivered in this commit
-- Adds an additive PostgreSQL DDL migration for the four existing SQLite persistence tables: installs, removals, challenges and setup.
-- Uses BIGINT for millisecond epoch values and revision counters, BYTEA for the existing encrypted token envelope, and TEXT for snapshots/state.
-- Adds indexes for refresh scheduling and expired OAuth challenge cleanup.
-- Migration is transaction-wrapped and serialized with a transaction-scoped advisory lock.
+## Delivered and tested
+- Explicit transactional DDL: installs, removals, challenges, setup; BIGINT revisions and timestamps, BYTEA encrypted envelopes, TEXT snapshots.
+- PostgreSQL runtime adapter; mandatory DATABASE_URL; no SQLite fallback.
+- Offline read-only SQLite importer, guarded apply to empty target, AES-GCM validation and four-table fingerprints verified before commit.
+- Per-merchant row lock before token refresh, committed rotation before menu access, snapshot CAS.
+- PostgreSQL CI 49006618963: 9/9 passed, including six concurrency regressions. Connector 49006619052: 12 passed, 8 skipped, smoke failed.
+- Legacy main is not certified. Corrective PR #7 remains owner-reserved.
 
-## Explicitly not done
-- No runtime adapter conversion; `src/store.mjs` still uses `node:sqlite`.
-- No `pg` driver dependency or DATABASE_URL configuration.
-- No SQLite export/import, token re-encryption, data movement, backup or restore.
-- No Coolify access, production database validation, deployment, OAuth, webhook or POS test.
-- No production schema has been applied. This SQL is a reviewed starting point only, not an executable cutover plan.
+## Remaining gates
+- Actual pg_dump/pg_restore on this candidate, full four-table fingerprints and decryptability after restore.
+- Docker smoke with a real isolated PostgreSQL service and explicit DATABASE_URL; current Connector workflow is blocked by the previously refused modification. Do not bypass or weaken startup validation.
+- Verify lockfile without regeneration, complete green CI on the final SHA, owner-approved cutover, deployed SHA, public health and real authorized merchant certification.
 
-## Required next engineering steps
-1. Design and implement a PostgreSQL store adapter preserving the current store interface; use parameterized queries and explicit transactions.
-2. Preserve AES-256-GCM token blobs byte-for-byte and retain merchant ID as AAD. Add round-trip tests with fixed fixtures.
-3. Review SQLite-specific semantics: `INSERT OR REPLACE`, `ON CONFLICT`, `max()`, `BEGIN IMMEDIATE`, conditional updates and row-count behavior. Implement equivalent PostgreSQL semantics (including atomic webhook handling and compare-and-swap token refresh).
-4. Add automated PostgreSQL integration tests using an isolated ephemeral/test database in CI; test concurrency, rollback, OAuth challenge one-time use, uninstall ordering, webhook atomicity, stale snapshots and restart persistence.
-5. Define a consistent SQLite backup/export format and a dry-run importer. Compare counts and checksums for all four tables; validate decryptability with the existing key without logging secrets or plaintext tokens.
-6. Prove restore to a disposable PostgreSQL instance before proposing any production cutover. Keep SQLite backup untouched and define rollback.
-7. Only after owner/operator supplies controlled Coolify/database access and approves the change: schedule reversible cutover, verify deployed SHA, health, persistence, OAuth, webhook and directory propagation.
-
-## Safety
-Never print credentials, tokens, OAuth codes, encryption keys, customer data or private Clover payloads. Do not deploy SQLite or this partial PostgreSQL branch. No purchase, email, DNS change, merchant action or Clover Marketplace submission is authorized by this work.
+See POSTGRES-CUTOVER.md. No production writes, reset, merge, deployment, external communication or purchase authorized.
