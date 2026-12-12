@@ -209,3 +209,61 @@ test('uninstall waits for in-flight token rotation and removes rotated credentia
  assert.equal(await f.b.installation(f.id),undefined);}
  finally{g.release();await Promise.allSettled([work,removal]);}
 });
+
+test('pg_dump and pg_restore preserve four fingerprints and AES-GCM decryptability', {skip:!process.env.TEST_DATABASE_URL,timeout:120000}, async t=>{
+ const {default:pg}=await import('pg');
+ const {execFileSync}=await import('node:child_process');
+ const {mkdtempSync,rmSync,readFileSync}=await import('node:fs');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const {createHash}=await import('node:crypto');
+ const {fingerprint,tables}=await import('../scripts/sqlite-dry-run.mjs');
+ const url=new URL(process.env.TEST_DATABASE_URL);
+ assert.ok(['postgres:','postgresql:'].includes(url.protocol));
+ assert.ok(['localhost','127.0.0.1'].includes(url.hostname));
+ assert.equal(url.port,'5432');assert.equal(url.pathname,'/connector_test');
+ assert.equal(url.username,'connector_test');assert.equal(url.password,'fixture_only');
+ assert.equal(url.search,'');assert.equal(url.hash,'');
+ const suffix=randomUUID().replaceAll('-','');
+ const source='fixture_src_'+suffix,target='fixture_dst_'+suffix;
+ const dir=mkdtempSync(join(tmpdir(),'clover-restore-'));
+ const archive=join(dir,'fixture.dump');
+ const admin=new pg.Pool({connectionString:url.href});
+ let src,dst,sourceCreated=false,targetCreated=false;
+ const connection=name=>{const u=new URL(url);u.pathname='/'+name;return u.href;};
+ const cliEnv={PATH:process.env.PATH,LANG:'C',PGHOST:url.hostname,PGPORT:url.port,PGUSER:url.username,PGPASSWORD:url.password,PGCONNECT_TIMEOUT:'5'};
+ const run=(cmd,args)=>execFileSync(cmd,args,{env:cliEnv,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']});
+ try{
+  const dumpVersion=run('pg_dump',['--version']).trim(),restoreVersion=run('pg_restore',['--version']).trim();
+  const serverVersion=(await admin.query('SHOW server_version')).rows[0].server_version;
+  await admin.query('CREATE DATABASE '+source);sourceCreated=true;
+  await admin.query('CREATE DATABASE '+target);targetCreated=true;
+  src=new pg.Pool({connectionString:connection(source)});dst=new pg.Pool({connectionString:connection(target)});
+  await src.query(await readFile(new URL('../migrations/001_connector.sql',import.meta.url),'utf8'));
+  const key=randomBytes(32),id='ABCDEFGHIJKLM',tokens={access:'fixture',refresh:'fixture-refresh',expires:2000000000};
+  const codec=postgresStore(src,key),blob=codec.seal(id,tokens);
+  await src.query('INSERT INTO installs(id,tokens,revision,connected,snapshot,synced) VALUES($1,$2,$3,$4,$5,$6)',[id,blob,'9007199254740993','1700000000000','{"version":2}','1700000000001']);
+  await src.query('INSERT INTO removals VALUES($1,$2)',['NOPQRSTUVWXYZ','1700000000002']);
+  await src.query('INSERT INTO challenges VALUES($1,$2)',['fixture-state','1700000000003']);
+  await src.query('INSERT INTO setup VALUES(1,$1)',['fixture-code']);
+  const report=async pool=>{const out={};for(const [table,columns] of Object.entries(tables))out[table]=fingerprint(table,(await pool.query('SELECT '+columns.join(',')+' FROM '+table)).rows);return out;};
+  const before=await report(src);
+  assert.deepEqual(Object.values(before).map(x=>x.count),[1,1,1,1]);
+  run('pg_dump',['--format=custom','--no-owner','--no-acl','--file='+archive,'--dbname='+source]);
+  const archiveBytes=readFileSync(archive);assert.ok(archiveBytes.length>0);
+  run('pg_restore',['--exit-on-error','--single-transaction','--no-owner','--no-acl','--dbname='+target,archive]);
+  const after=await report(dst);
+  assert.deepEqual(after,before);
+  assert.ok(compareReports(before,after).every(x=>x.match));
+  const restored=(await dst.query('SELECT tokens,revision FROM installs WHERE id=$1',[id])).rows[0];
+  assert.deepEqual(restored.tokens,blob);assert.equal(restored.revision,'9007199254740993');
+  assert.deepEqual(postgresStore(dst,key).unseal(id,restored.tokens),tokens);
+  assert.throws(()=>postgresStore(dst,randomBytes(32)).unseal(id,restored.tokens));
+  const indexes=async pool=>(await pool.query("SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='public' ORDER BY indexname")).rows;
+  assert.deepEqual(await indexes(dst),await indexes(src));
+  t.diagnostic(JSON.stringify({serverVersion,dumpVersion,restoreVersion,archiveSha256:createHash('sha256').update(archiveBytes).digest('hex'),before,after,decryptability:'PASS',indexes:'PASS'}));
+ }finally{
+  try{if(src)await src.end();if(dst)await dst.end();}
+  finally{try{if(targetCreated)await admin.query('DROP DATABASE '+target);if(sourceCreated)await admin.query('DROP DATABASE '+source);}finally{await admin.end();rmSync(dir,{recursive:true,force:true});}}
+ }
+});
