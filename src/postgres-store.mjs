@@ -35,6 +35,16 @@ export function postgresStore(pool, key) {
     seal, unseal, transaction,
     async health() { await pool.query('SELECT 1 FROM installs LIMIT 1'); },
     async installation(id) { return (await pool.query('SELECT * FROM installs WHERE id=$1',[id])).rows[0]; },
+    // The row lock serializes refresh with rotation, reinstall and uninstall.
+    // No Clover menu or profile I/O is performed while this lock is held.
+    async withInstallationLock(id, fn) {
+      return transaction(async c => {
+        const row = (await c.query('SELECT * FROM installs WHERE id=$1 FOR UPDATE',[id])).rows[0];
+        const rotate = async (previous, next) =>
+          (await c.query('UPDATE installs SET tokens=$1 WHERE id=$2 AND tokens=$3',[next,id,previous])).rowCount === 1;
+        return fn(row, rotate);
+      });
+    },
     async rotate(id, previous, next) {
       return (await pool.query('UPDATE installs SET tokens=$1 WHERE id=$2 AND tokens=$3',[next,id,previous])).rowCount === 1;
     },

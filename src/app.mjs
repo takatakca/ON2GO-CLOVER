@@ -18,16 +18,20 @@ export function application(config, store, clover) {
     if (busy.has(id) || !brands(id).length) return;
     busy.add(id);
     try {
-      const row = await store.installation(id);
-      if (!row) return;
-      let tokens = unseal(id, row.tokens);
-      let encrypted = row.tokens;
-      if (tokens.expires * 1000 <= Date.now() + 60000) {
-        tokens = await clover.refresh(tokens.refresh);
-        const next = seal(id, tokens);
-        if (!(await store.rotate(id,encrypted,next))) return;
-        encrypted = next;
-      }
+      const refreshed = await store.withInstallationLock(id, async (row, rotate) => {
+        if (!row) return;
+        let tokens = unseal(id, row.tokens);
+        let encrypted = row.tokens;
+        if (tokens.expires * 1000 <= Date.now() + 60000) {
+          tokens = await clover.refresh(tokens.refresh);
+          const next = seal(id, tokens);
+          if (!(await rotate(encrypted, next))) return;
+          encrypted = next;
+        }
+        return { row, tokens, encrypted };
+      });
+      if (!refreshed) return;
+      const { row, tokens, encrypted } = refreshed;
       const profile = await clover.merchant(id, tokens.access);
       if (profile.id !== id || typeof profile.name !== 'string') throw new Error('Unexpected merchant profile');
       const itemIds = brands(id).flatMap(brand => brand.items);

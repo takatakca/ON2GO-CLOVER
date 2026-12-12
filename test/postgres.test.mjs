@@ -106,3 +106,106 @@ test('guarded import preserves all four tables and rolls back on mismatch', {ski
   await admin.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');await admin.end();rmSync(dir,{recursive:true,force:true});
  }
 });
+
+async function concurrentFixture(t) {
+ const {default:pg}=await import('pg');
+ const {application}=await import('../src/app.mjs');
+ const schema='fixture_'+randomUUID().replaceAll('-','');
+ const admin=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL});
+ const key=randomBytes(32);
+ const pools=[];
+ t.after(async()=>{
+  try{await Promise.all(pools.map(p=>p.end()));}
+  finally{try{await admin.query('DROP SCHEMA IF EXISTS '+schema+' CASCADE');}finally{await admin.end();}}
+ });
+ await admin.query('CREATE SCHEMA '+schema);
+ const connect=()=>{const p=new pg.Pool({connectionString:process.env.TEST_DATABASE_URL,options:'-c search_path='+schema});pools.push(p);return p;};
+ const p=connect(),q=connect();
+ await p.query(await readFile(new URL('../migrations/001_connector.sql',import.meta.url),'utf8'));
+ const a=postgresStore(p,key),b=postgresStore(q,key);
+ const id='ABCDEFGHIJKLM',other='NOPQRSTUVWXYZ';
+ const listing={brand:'Fixture',kitchen:'Fixture',hours:'12-20',orderUrl:'https://example.invalid/order',items:['public']};
+ const config={listings:{[id]:[listing]},origin:'https://example.invalid'};
+ let refreshes=0;
+ const client={refresh:async()=>{refreshes++;return {access:'fresh',refresh:'next',expires:Math.floor(Date.now()/1000)+3600};},
+  merchant:async merchant=>({id:merchant,name:'Fixture'}),menu:async()=>[{id:'public',name:'Fresh',priceCents:100}]};
+ const expired=merchant=>a.seal(merchant,{access:'expired',refresh:'old',expires:1});
+ const valid=merchant=>a.seal(merchant,{access:'valid',refresh:'valid',expires:Math.floor(Date.now()/1000)+3600});
+ const seed=async(merchant=id,tokens=expired(merchant))=>{assert.equal(await a.install(merchant,tokens,100),true);};
+ return {a,b,id,other,listing,config,client,seed,expired,valid,p,q,application,refreshes:()=>refreshes};
+}
+function gateFixture(){
+ let release,enter;
+ const gate=new Promise(r=>{release=r;});
+ const entered=new Promise(r=>{enter=r;});
+ return {gate,entered,release,enter};
+}
+async function bounded(promise,ms=5000){
+ let timer;
+ try{return await Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('Fixture deadline exceeded')),ms);})]);}
+ finally{clearTimeout(timer);}
+}
+const pgOnly={skip:!process.env.TEST_DATABASE_URL,timeout:30000};
+
+test('two connector instances refresh an expired merchant token only once',pgOnly,async t=>{
+ const f=await concurrentFixture(t);await f.seed();
+ const g=gateFixture();
+ const client={...f.client,refresh:async token=>{g.enter();await g.gate;return f.client.refresh(token);}};
+ const first=f.application(f.config,f.a,client).tick();
+ let second;
+ try{await bounded(g.entered);second=f.application(f.config,f.b,client).tick();g.release();await bounded(Promise.all([first,second]));
+ assert.equal(f.refreshes(),1);assert.equal(f.a.unseal(f.id,(await f.b.installation(f.id)).tokens).refresh,'next');}
+ finally{g.release();await Promise.allSettled([first,second]);}
+});
+test('rotated token survives menu failure and retry from another instance',pgOnly,async t=>{
+ const f=await concurrentFixture(t);await f.seed();
+ await f.application(f.config,f.a,{...f.client,menu:async()=>{throw Error('fixture menu failure');}}).tick();
+ const row=await f.b.installation(f.id);
+ assert.equal(f.b.unseal(f.id,row.tokens).refresh,'next');assert.equal(row.snapshot,null);
+ await f.application(f.config,f.b,f.client).tick();
+ assert.equal(f.refreshes(),1);assert.ok((await f.a.installation(f.id)).snapshot);
+});
+test('a blocked refresh for merchant A does not block merchant B on another instance',pgOnly,async t=>{
+ const f=await concurrentFixture(t);await f.seed();await f.seed(f.other);
+ const g=gateFixture();
+ const work=f.application(f.config,f.a,{...f.client,refresh:async token=>{g.enter();await g.gate;return f.client.refresh(token);}}).tick();
+ let otherWork;
+ try{await bounded(g.entered);
+ otherWork=f.application({...f.config,listings:{[f.other]:[f.listing]}},f.b,f.client).tick();
+ await bounded(otherWork);
+ assert.equal(f.b.unseal(f.other,(await f.b.installation(f.other)).tokens).refresh,'next');
+ assert.equal(f.b.unseal(f.id,(await f.b.installation(f.id)).tokens).refresh,'old');}
+ finally{g.release();await Promise.allSettled([work,otherWork]);}
+});
+test('uninstall during in-flight inventory cannot resurrect a removed merchant',pgOnly,async t=>{
+ const f=await concurrentFixture(t);await f.seed(f.id,f.valid(f.id));const g=gateFixture();
+ const work=f.application(f.config,f.b,{...f.client,menu:async()=>{g.enter();await g.gate;return [];}}).tick();
+ try{await bounded(g.entered);await bounded(f.a.webhook([[f.id,[{objectId:'A:fixture',type:'DELETE',ts:200}]]]));}
+ finally{g.release();await work;}
+ assert.equal(await f.b.installation(f.id),undefined);assert.deepEqual(await f.b.directory(0),[]);
+});
+test('reconnect during in-flight inventory prevents stale snapshot overwrite',pgOnly,async t=>{
+ const f=await concurrentFixture(t);await f.seed(f.id,f.valid(f.id));const g=gateFixture();
+ const work=f.application(f.config,f.b,{...f.client,menu:async()=>{g.enter();await g.gate;return [{id:'public',name:'STALE',priceCents:1}];}}).tick();
+ try{await bounded(g.entered);assert.equal(await bounded(f.a.install(f.id,f.valid(f.id),200)),true);}
+ finally{g.release();await work;}
+ const row=await f.b.installation(f.id);assert.equal(String(row.revision),'2');assert.equal(row.snapshot,null);
+ await f.application(f.config,f.a,f.client).tick();
+ assert.equal(JSON.parse((await f.b.installation(f.id)).snapshot).dishes[0].name,'Fresh');
+});
+test('uninstall waits for in-flight token rotation and removes rotated credentials',pgOnly,async t=>{
+ const f=await concurrentFixture(t);await f.seed();const g=gateFixture();
+ const work=f.application(f.config,f.b,{...f.client,refresh:async token=>{g.enter();await g.gate;return f.client.refresh(token);}}).tick();
+ let removal;
+ try{await bounded(g.entered);
+ removal=f.a.webhook([[f.id,[{objectId:'A:fixture',type:'DELETE',ts:200}]]]);
+ // Wait for PostgreSQL to report the DELETE actually blocked on the refresh transaction.
+ await bounded((async()=>{for(let i=0;i<150;i++){
+  const r=await f.q.query("SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'DELETE FROM installs WHERE id=%'");
+  if(r.rowCount)return;
+  await new Promise(r=>setTimeout(r,20));
+ }throw Error('DELETE did not reach a lock wait');})());
+ g.release();await bounded(Promise.all([work,removal]));
+ assert.equal(await f.b.installation(f.id),undefined);}
+ finally{g.release();await Promise.allSettled([work,removal]);}
+});

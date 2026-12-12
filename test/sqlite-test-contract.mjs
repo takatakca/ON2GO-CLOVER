@@ -6,6 +6,9 @@ export function sqliteTestContract(store) {
  return {seal,unseal,
  health:()=>db.prepare('SELECT 1 FROM installs LIMIT 1').get(),
  installation:id=>db.prepare('SELECT * FROM installs WHERE id=?').get(id),
+ // Single-process fixture only; cross-instance behavior is tested with real PostgreSQL.
+ withInstallationLock:async(id,fn)=>fn(db.prepare('SELECT * FROM installs WHERE id=?').get(id),
+   (old,next)=>!!run('UPDATE installs SET tokens=? WHERE id=? AND tokens=?',next,id,old)),
  rotate:(id,old,next)=>!!run('UPDATE installs SET tokens=? WHERE id=? AND tokens=?',next,id,old),
  snapshot:(id,rev,tokens,snapshot,now)=>!!run('UPDATE installs SET snapshot=?,synced=? WHERE id=? AND revision=? AND tokens=?',snapshot,now,id,rev,tokens),
  due:before=>db.prepare('SELECT id FROM installs WHERE synced<? ORDER BY synced').all(before),
