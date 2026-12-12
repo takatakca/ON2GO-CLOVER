@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { postgresStore } from '../src/postgres-store.mjs';
 import { openStore } from '../src/store.mjs';
+import { compareReports } from '../scripts/sqlite-dry-run.mjs';
 
 test('SQLite encrypted envelope remains compatible with PostgreSQL adapter', () => {
   const key = randomBytes(32);
