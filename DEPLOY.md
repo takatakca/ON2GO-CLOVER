@@ -56,3 +56,12 @@ The final candidate is `feat/postgres-schema-20261211` at `b831266abfb316af57fae
 - No real merchant OAuth, webhook, production database import, backup/restore, or POS/order acceptance has been certified. PR #6 and #7 remain open drafts; candidate branch has no PR.
 
 **Production remains NO-GO.** The connector-specific HTTPS origin, dedicated Coolify resource, production PostgreSQL target/credentials, original SQLite volume, encryption key, immutable backup and owner-approved cutover window are not available. Coolify is reported HTTP 503. Do not use `on2go.ca` as the connector origin; it belongs to the separate static directory. No merge, deployment, production write or Clover merchant action is authorized by this note.
+
+
+## 2026-12-14 09:48 HNE — compatibilité de l’URL Clover et de l’origine du connecteur
+
+**État du portail connu par preuve historique, à revalider en lecture seule avant toute action :** la note Drive du 2026-10-30 pour l’App ID production `N4NYCJCZ17FF4` indique Site URL `https://on2go.ca/`, réponse OAuth `Code`, app toujours `DRAFT` et aucune soumission. L’inventaire Clover du 2026-10-28 indique aucun webhook configuré pour ON2GO; la note du 2026-10-30 dit que les webhooks ont été laissés intacts. Permissions visées : Merchant Read et Inventory Read.
+
+Le code construit `redirect_uri` à partir de `APP_BASE_URL`. Clover exige que le `redirect_uri` soit un sous-chemin valide du Site URL enregistré et que le domaine et le schéma correspondent exactement ([documentation OAuth Clover](https://docs.clover.com/dev/docs/oauth-flows-in-clover)). Or `on2go.ca` est servi par le dépôt distinct de l’annuaire statique `takatakca/on2goca`; aucune preuve ne confirme qu’un reverse proxy y route actuellement `/api/clover/*` vers ce connecteur. Le domaine dédié du connecteur reste non identifié.
+
+**Décision propriétaire requise avant configuration LIVE :** soit conserver `https://on2go.ca/` comme Site URL et prouver/configurer explicitement le routage proxy des routes OAuth et webhook vers le service dédié; soit autoriser le changement du Site URL, de l’Alternate Launch Path et de l’URL webhook vers l’origine HTTPS dédiée. Ne pas deviner `APP_BASE_URL`, ne pas modifier le portail, DNS ou Coolify sans autorisation. Le lecteur web n’a pas pu récupérer les routes publiques testées pendant cette reprise; aucun nouveau code HTTP n’est revendiqué.
