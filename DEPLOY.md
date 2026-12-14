@@ -35,3 +35,13 @@ Node.js 24. Exécuter npm test. Le workflow PostgreSQL validation a réussi 9/9 
 Pour plusieurs marques dans une cuisine Clover, la valeur associée au marchand peut aussi être une liste de fiches. Chaque fiche conserve ses propres articles autorisés, son lien, ses heures et son nom de marque. Une requête GET /api/public/directory?q=terme filtre sur la marque, l’établissement ou la cuisine, sans égard aux accents ni à la casse. La vitrine on2go.ca et son alias www peuvent lire ce flux dans le navigateur. Le flux exclut les identifiants Clover.
 
 Si Clover a renouvelé un jeton avant une interruption du stockage, le connecteur réessaie avec le dernier jeton enregistré et utilise le flux de récupération uniquement lorsque Clover le propose explicitement.
+
+
+## Candidate verification update — 2026-12-14
+
+The latest PostgreSQL candidate is `feat/postgres-schema-20261211` at `f9156ce4c092be4b2ba4c8c15ecc76720966af81`. Both candidate workflows now pass:
+- PostgreSQL validation run 49295975596: 10/10 tests passed, including an actual disposable PostgreSQL 16.16 `pg_dump -Fc` / `pg_restore` rehearsal, matching four-table fingerprints, AES-GCM decryptability, BIGINT and index checks.
+- Connector run 49295975594: 12 application tests passed (8 PostgreSQL-only tests skipped in the no-DB npm invocation); Docker image smoke passed with an ephemeral PostgreSQL 16 service, applied schema, explicit DATABASE_URL, Sandbox-only Clover fixtures, exact SHA health, empty directory and HTTP 303 OAuth start.
+- The smoke workflow change is candidate-branch-only. Main is unchanged. No merge or deployment is implied by CI success.
+
+**Production remains NO-GO.** The connector's dedicated HTTPS origin, Coolify resource, PostgreSQL target, production backup and original encryption-key access are not confirmed. `on2go.ca` is a separate static directory site/repository, not the connector origin. Its DNS currently resolves, but fresh public probes on 2026-12-14 returned HTTP 503 on apex/www and release/health/directory routes. Do not interpret the Docker fixture as a production deployment or real Clover merchant certification.
