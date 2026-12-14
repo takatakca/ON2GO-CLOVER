@@ -213,9 +213,6 @@ test('uninstall waits for in-flight token rotation and removes rotated credentia
 test('pg_dump and pg_restore preserve four fingerprints and AES-GCM decryptability', {skip:!process.env.TEST_DATABASE_URL,timeout:120000}, async t=>{
  const {default:pg}=await import('pg');
  const {execFileSync}=await import('node:child_process');
- const {mkdtempSync,rmSync,readFileSync}=await import('node:fs');
- const {tmpdir}=await import('node:os');
- const {join}=await import('node:path');
  const {createHash}=await import('node:crypto');
  const {fingerprint,tables}=await import('../scripts/sqlite-dry-run.mjs');
  const url=new URL(process.env.TEST_DATABASE_URL);
@@ -226,16 +223,43 @@ test('pg_dump and pg_restore preserve four fingerprints and AES-GCM decryptabili
  assert.equal(url.search,'');assert.equal(url.hash,'');
  const suffix=randomUUID().replaceAll('-','');
  const source='fixture_src_'+suffix,target='fixture_dst_'+suffix;
- const dir=mkdtempSync(join(tmpdir(),'clover-restore-'));
- const archive=join(dir,'fixture.dump');
  const admin=new pg.Pool({connectionString:url.href});
  let src,dst,sourceCreated=false,targetCreated=false;
  const connection=name=>{const u=new URL(url);u.pathname='/'+name;return u.href;};
  const cliEnv={PATH:process.env.PATH,LANG:'C',PGHOST:url.hostname,PGPORT:url.port,PGUSER:url.username,PGPASSWORD:url.password,PGCONNECT_TIMEOUT:'5'};
- const run=(cmd,args)=>execFileSync(cmd,args,{env:cliEnv,encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']});
+ const runLocal=(cmd,args,input)=>execFileSync(cmd,args,{env:cliEnv,input,timeout:30000,maxBuffer:16*1024*1024,stdio:['pipe','pipe','pipe']});
+ const major=v=>Number(v.match(/(?:PostgreSQL\)?\s+)?(\d+)\./)?.[1]);
  try{
-  const dumpVersion=run('pg_dump',['--version']).trim(),restoreVersion=run('pg_restore',['--version']).trim();
   const serverVersion=(await admin.query('SHOW server_version')).rows[0].server_version;
+  const serverMajor=major(serverVersion);
+  assert.ok(Number.isInteger(serverMajor)&&serverMajor>=16);
+  let run=runLocal,clientSource='host';
+  // The hosted runner can have a newer pg_restore that emits unsupported SETs.
+  // Use only the already-provisioned, disposable CI PostgreSQL service when necessary.
+  const versions=runner=>['pg_dump','pg_restore'].map(cmd=>runner(cmd,['--version']).toString('utf8').trim());
+  let hostVersions=[];
+  try {hostVersions=versions(runLocal);} catch(e){if(e.code!=='ENOENT')throw e;}
+  if(hostVersions.length!==2||hostVersions.some(v=>major(v)!==serverMajor)){
+   assert.equal(process.env.GITHUB_ACTIONS,'true','Install matching PostgreSQL client binaries for local fixtures');
+   assert.equal(serverMajor,16,'Expected existing PostgreSQL 16 CI service');
+   const docker=(args,input)=>execFileSync('docker',args,{input,timeout:30000,maxBuffer:16*1024*1024,stdio:['pipe','pipe','pipe']});
+   const ids=docker(['ps','--filter','ancestor=postgres:16','--filter','publish=5432','--format','{{.ID}}']).toString().trim().split(/\s+/).filter(Boolean);
+   assert.equal(ids.length,1,'Expected exactly one existing disposable PostgreSQL service');
+   assert.match(ids[0],/^[a-f0-9]{12,64}$/);
+   const service=JSON.parse(docker(['inspect',ids[0]]).toString())[0];
+   assert.equal(service.Config.Image,'postgres:16');
+   assert.ok(service.State.Running);
+   assert.ok(['POSTGRES_USER=connector_test','POSTGRES_PASSWORD=fixture_only','POSTGRES_DB=connector_test','GITHUB_ACTIONS=true'].every(v=>service.Config.Env.includes(v)));
+   assert.ok(service.NetworkSettings.Ports['5432/tcp'].some(p=>p.HostPort==='5432'));
+   run=(cmd,args,input)=>{
+    assert.ok(['pg_dump','pg_restore'].includes(cmd));
+    return docker(['exec','-i','-e','PGHOST=127.0.0.1','-e','PGPORT=5432','-e','PGUSER=connector_test','-e','PGPASSWORD=fixture_only','-e','PGCONNECT_TIMEOUT=5',ids[0],cmd,...args],input);
+   };
+   clientSource='existing-ci-postgres-service';
+  }
+  const [dumpVersion,restoreVersion]=versions(run);
+  assert.equal(major(dumpVersion),serverMajor);
+  assert.equal(major(restoreVersion),serverMajor);
   await admin.query('CREATE DATABASE '+source);sourceCreated=true;
   await admin.query('CREATE DATABASE '+target);targetCreated=true;
   src=new pg.Pool({connectionString:connection(source)});dst=new pg.Pool({connectionString:connection(target)});
@@ -249,9 +273,9 @@ test('pg_dump and pg_restore preserve four fingerprints and AES-GCM decryptabili
   const report=async pool=>{const out={};for(const [table,columns] of Object.entries(tables))out[table]=fingerprint(table,(await pool.query('SELECT '+columns.join(',')+' FROM '+table)).rows);return out;};
   const before=await report(src);
   assert.deepEqual(Object.values(before).map(x=>x.count),[1,1,1,1]);
-  run('pg_dump',['--format=custom','--no-owner','--no-acl','--file='+archive,'--dbname='+source]);
-  const archiveBytes=readFileSync(archive);assert.ok(archiveBytes.length>0);
-  run('pg_restore',['--exit-on-error','--single-transaction','--no-owner','--no-acl','--dbname='+target,archive]);
+  const archiveBytes=run('pg_dump',['--format=custom','--no-owner','--no-acl','--dbname='+source]);
+  assert.ok(archiveBytes.length>0);assert.equal(archiveBytes.subarray(0,5).toString(),'PGDMP');
+  run('pg_restore',['--exit-on-error','--single-transaction','--no-owner','--no-acl','--dbname='+target],archiveBytes);
   const after=await report(dst);
   assert.deepEqual(after,before);
   assert.ok(compareReports(before,after).every(x=>x.match));
@@ -261,9 +285,9 @@ test('pg_dump and pg_restore preserve four fingerprints and AES-GCM decryptabili
   assert.throws(()=>postgresStore(dst,randomBytes(32)).unseal(id,restored.tokens));
   const indexes=async pool=>(await pool.query("SELECT indexname,indexdef FROM pg_indexes WHERE schemaname='public' ORDER BY indexname")).rows;
   assert.deepEqual(await indexes(dst),await indexes(src));
-  t.diagnostic(JSON.stringify({serverVersion,dumpVersion,restoreVersion,archiveSha256:createHash('sha256').update(archiveBytes).digest('hex'),before,after,decryptability:'PASS',indexes:'PASS'}));
+  t.diagnostic(JSON.stringify({serverVersion,dumpVersion,restoreVersion,clientSource,archiveSha256:createHash('sha256').update(archiveBytes).digest('hex'),before,after,decryptability:'PASS',indexes:'PASS'}));
  }finally{
   try{if(src)await src.end();if(dst)await dst.end();}
-  finally{try{if(targetCreated)await admin.query('DROP DATABASE '+target);if(sourceCreated)await admin.query('DROP DATABASE '+source);}finally{await admin.end();rmSync(dir,{recursive:true,force:true});}}
+  finally{try{if(targetCreated)await admin.query('DROP DATABASE '+target);if(sourceCreated)await admin.query('DROP DATABASE '+source);}finally{await admin.end();}}
  }
 });
