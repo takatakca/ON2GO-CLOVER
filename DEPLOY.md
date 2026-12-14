@@ -45,3 +45,14 @@ The latest PostgreSQL candidate is `feat/postgres-schema-20261211` at `f9156ce4c
 - The smoke workflow change is candidate-branch-only. Main is unchanged. No merge or deployment is implied by CI success.
 
 **Production remains NO-GO.** The connector's dedicated HTTPS origin, Coolify resource, PostgreSQL target, production backup and original encryption-key access are not confirmed. `on2go.ca` is a separate static directory site/repository, not the connector origin. Its DNS currently resolves, but fresh public probes on 2026-12-14 returned HTTP 503 on apex/www and release/health/directory routes. Do not interpret the Docker fixture as a production deployment or real Clover merchant certification.
+
+
+## 2026-12-14 08:55 HNE — current verification and release gate
+
+The final candidate is `feat/postgres-schema-20261211` at `b831266abfb316af57faea61066cb4c6be12c6cc`. Relative to implementation SHA `f9156ce4c092be4b2ba4c8c15ecc76720966af81`, the final three commits are documentation-only. Main remains `fb338a6344cea069281b564dd94a135b4e160e7d`; candidate/main are diverged (28 ahead, 1 behind).
+
+- PostgreSQL validation [49297927861](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49297927861): SUCCESS, 10/10 pass, 0 fail, 0 skip; PostgreSQL, pg_dump and pg_restore 16.16; fixture archive SHA-256 `70ecc74bebd54e21eea649083eb577f0d3e9a039e92520bc451d058577726366`; four fixture-table fingerprints match after restore.
+- Connector [49297927529](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49297927529): SUCCESS; npm test 21 total, 12 pass, 9 skipped, 0 fail; Docker smoke passed with disposable PostgreSQL 16 and Clover Sandbox fixtures. Exact-release health, empty directory and OAuth-start 303 passed.
+- No real merchant OAuth, webhook, production database import, backup/restore, or POS/order acceptance has been certified. PR #6 and #7 remain open drafts; candidate branch has no PR.
+
+**Production remains NO-GO.** The connector-specific HTTPS origin, dedicated Coolify resource, production PostgreSQL target/credentials, original SQLite volume, encryption key, immutable backup and owner-approved cutover window are not available. Coolify is reported HTTP 503. Do not use `on2go.ca` as the connector origin; it belongs to the separate static directory. No merge, deployment, production write or Clover merchant action is authorized by this note.
