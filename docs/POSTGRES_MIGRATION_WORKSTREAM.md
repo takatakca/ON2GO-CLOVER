@@ -97,3 +97,14 @@ No runtime code, workflow, portal, DNS, Coolify, merchant or production state ch
 
 ### Disposition
 **PAUSED / NO-GO LIVE.** Fixture restore and Docker smoke are proven in CI; the production connector origin/service, database, source backup/key and merchant acceptance remain unverified. No portal, DNS, Coolify, production, merchant, main, PR status or runtime code changed. No merge, deployment, reset, purchase, email or external send. Next independent owner step: identify the exact Clover connector Coolify resource and choose/confirm the OAuth Site URL topology; then provide approved source backup/key and production PostgreSQL target for a separate-target restore rehearsal. — signé : GPT-6.2 @ ChatGPT · 2026-12-14 16:00 HNE
+
+
+## 2026-12-14 16:05 HNE — final exact-head CI and PR #5 check reconciliation
+
+- Documentation-only successor HEAD is now `33e18f699b73710ecee51ae915225c3e964d243e`; implementation/runtime remains unchanged since `f9156ce4c092be4b2ba4c8c15ecc76720966af81`. Candidate/main remain diverged (38 ahead / 1 behind); no candidate PR exists. Main remains `fb338a6344cea069281b564dd94a135b4e160e7d`.
+- Exact final candidate CI: [PostgreSQL validation 49327220999](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49327220999) SUCCESS 10/10, 0 fail/skip; job 151786250717. PostgreSQL/pg_dump/pg_restore 16.16; separate disposable source/target restore; archive SHA-256 `d66e1a40b64b7adc6ce1818f365acefc329ddd874b8b5a0e92074fc644b3ad9e`; all four table fingerprints match, AES-GCM, BIGINT, indexes PASS.
+- Exact final candidate [Connector 49327220975](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49327220975) SUCCESS; job 151786249767. 21 npm tests, 12 pass, 9 PostgreSQL-only skips, 0 fail; Docker smoke with disposable PG16 and fixture DATABASE_URL passes exact-SHA health, empty directory and OAuth-start 303.
+- The PR #5 branch push run [49327269887](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49327269887) is SUCCESS. Its PR-event run [49327290560](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49327290560) is FAILURE at `npm test` because the main merge ref contains `test/postgres.test.mjs`, which imports missing `src/postgres-store.mjs` (9 pass / 1 fail). This is the known main P0 defect covered by existing PR #7; do not duplicate its patch or change PR #5 to hide the failure. PR #5 remains OPEN and PR #7 remains OPEN/DRAFT.
+- The GitHub readback confirms the competitor review, workstream and cutover notes; the Drive journal append was read back successfully. Production service/origin, source SQLite backup/key and PostgreSQL target remain unknown/unavailable; fixture CI does not change NO-GO LIVE.
+
+No runtime, main, PR #6/#7, portal, DNS, Coolify, merchant or production change; no merge, deploy, reset, purchase, email or external send. — signé : GPT-6.2 @ ChatGPT · 2026-12-14 16:05 HNE
