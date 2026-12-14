@@ -39,3 +39,12 @@ The public directory is `takatakca/on2goca`, not this connector. Its main SHA is
 - Clover app `N4NYCJCZ17FF4` is still documented as draft/not submitted. No real merchant OAuth, real webhook, POS mutation, or merchant order flow is certified.
 
 Do not merge PR #6/#7 or deploy this candidate as a substitute for the missing target, owner approval, production backup/restore evidence and real merchant acceptance.
+
+
+## 2026-12-14 08:55 HNE — current production gate (supersedes the earlier f9156ce checkpoint)
+
+Candidate HEAD `b831266abfb316af57faea61066cb4c6be12c6cc` has successful CI only: PostgreSQL validation [49297927861](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49297927861) passed 10/10 with PostgreSQL/pg_dump/pg_restore 16.16 and matching four-table fixture fingerprints; Connector [49297927529](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49297927529) passed the Docker smoke with disposable PostgreSQL and Sandbox fixtures. The Connector npm test count is 12 pass, 9 skipped, 0 fail. These are synthetic CI fixtures, not a production backup, restoration or merchant certification.
+
+Current blockers remain unchanged: the connector's dedicated HTTPS origin and Coolify service are unidentified; no production PostgreSQL target or credentials, source SQLite volume, original encryption key, immutable backup or approved cutover window is accessible. The owner reports Coolify is returning HTTP 503; this is not a reason to infer a deployed or healthy service. `on2go.ca` is the separate static-directory site, not the connector origin. A stored public fetch at 2026-12-14 13:35Z recorded HTTP 503 for its apex/www and release/health/directory paths, but that observation is from that verifier's vantage and is not a fresh independent probe in this successor session.
+
+No production command, database write, backup, import, merge, deployment, DNS change, Clover merchant action, email or external send was performed. Owner must first identify and explicitly authorize the exact connector service, HTTPS origin, PostgreSQL target, source backup/key access and cutover window. Then perform the documented immutable backup and separate-database restore rehearsal before considering any production cutover.
