@@ -19,3 +19,23 @@ The current Connector workflow omits DATABASE_URL and a PostgreSQL service. Runt
 
 ## Cutover and rollback
 Owner alone authorizes merge/deploy, database import and service changes. Verify deployed SHA and health from external HTTPS, then approved merchant OAuth, webhook invalidation, directory and physical POS/printer/KDS as applicable. Before new writes, rollback may restore the original service and immutable source. After new writes, stop writers and reconcile newer token rotations and removals before any rollback; never discard new credentials or reactivate deleted merchants. Preserve audit receipts. Do not treat a merge or a green fixture test as LIVE.
+
+
+## 2026-12-14 — fresh candidate CI evidence; production gate remains NO-GO
+
+Candidate SHA `f9156ce4c092be4b2ba4c8c15ecc76720966af81` on `feat/postgres-schema-20261211` now has both workflows green:
+- [PostgreSQL validation 49295975596](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49295975596): 10/10 passed; pg_dump/pg_restore both 16.16; four fixture-table fingerprints match before/after; AES-GCM decryptability, BIGINT and indexes pass; archive SHA-256 `e0fe7fc8ed2d4a1cc3719b6858c13fe35fe3875eacdad65d343e301126d40d1a`.
+- [Connector 49295975594](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49295975594): application tests pass and Docker smoke succeeds with a disposable PostgreSQL 16 database, applied schema, explicit DATABASE_URL, Clover Sandbox fixtures, exact release SHA health, empty public directory and OAuth-start HTTP 303.
+
+The workflow fix is confined to the candidate branch. Main remains unchanged. These are isolated CI fixtures, not a production backup or restoration.
+
+### Public directory dependency — separate repository
+The public directory is `takatakca/on2goca`, not this connector. Its main SHA is `74bb6c6f9f19309cba90f0a6d05202014eddc060`. Google Public DNS currently resolves apex A `31.220.96.134`, www CNAME to apex and MX `0 mail.on2go.ca`. A fresh fetch on 2026-12-14 returned HTTP 503 for apex/www, `/release.txt`, `/healthz` and `/directory.json`. DNS resolution succeeds; the public HTTP surface is not currently verified healthy. The scheduled hosting-audit GitHub Actions run `49195584328` failed again on rerun attempt 2 with no steps/logs available, so it provides no additional DNS/TLS/Coolify proof.
+
+### Production blockers not safely actionable from this context
+- The connector's production HTTPS origin and dedicated Coolify resource are not identified; `on2go.ca` belongs to the separate static site and must not be assumed to host the connector.
+- No production PostgreSQL target, Coolify read-only access, database credentials, source SQLite volume, immutable backup, or existing encryption key is accessible in the inspected project records.
+- Therefore no production `pg_dump`, restore rehearsal against production, import, cutover, or rollback action was run. The owner approval gate for the exact service/target and cutover remains in force.
+- Clover app `N4NYCJCZ17FF4` is still documented as draft/not submitted. No real merchant OAuth, real webhook, POS mutation, or merchant order flow is certified.
+
+Do not merge PR #6/#7 or deploy this candidate as a substitute for the missing target, owner approval, production backup/restore evidence and real merchant acceptance.
