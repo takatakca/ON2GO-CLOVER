@@ -57,3 +57,16 @@ The latest located portal evidence is historical, not a fresh portal read: ON2GO
 The public directory is a separate repository/service (`takatakca/on2goca`); no verified proxy currently routes `/api/clover/connect/start`, `/api/clover/connect/callback`, or `/api/clover/webhooks` to this connector. The connector origin is still unknown. Do not infer that `on2go.ca` is the connector host or set `APP_BASE_URL` by assumption.
 
 Before cutover, the owner must re-read the current Clover portal settings and choose one explicit topology: (1) retain `on2go.ca` as the registered Site URL and authorize/prove reverse-proxy routing for the connector paths, or (2) authorize updating Site URL, Alternate Launch Path and webhook URL to a dedicated HTTPS connector origin. Verify exact callback and webhook URLs after that decision. No portal, DNS, proxy, Coolify, merchant or production changes are authorized by this note.
+
+
+## 2026-12-14 16:00 HNE — verified disposable PostgreSQL backup/restore rehearsal
+
+Exact candidate used for this run: `d179d5a2caf491648a5fcdedd05b7640da13d389` on `feat/postgres-schema-20261211`.
+
+- [PostgreSQL validation 49316303671](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49316303671) completed SUCCESS, 10/10 tests, 0 fail, 0 skip.
+- Job 151747129872 ran PostgreSQL 16.16 with `pg_dump` 16.16 and `pg_restore` 16.16. It created separate disposable source and target databases inside the existing CI fixture service, dumped a custom-format archive, and restored into the separate target with `--exit-on-error --single-transaction`.
+- Archive SHA-256: `4326f1ea235c641e4458c53dc1a5506bfa8efd69be4cd0456230c520dedfaa38`.
+- Four fixture tables each had one row; all four before/after SHA-256 fingerprints matched. AES-GCM decryptability, encrypted token byte equality, BIGINT precision and indexes passed. The SQLite-to-PostgreSQL guarded importer tests also passed target-empty, source/target fingerprint and rollback-on-mismatch checks.
+- [Connector 49316303689](https://github.com/takatakca/ON2GO-CLOVER/actions/runs/49316303689) completed SUCCESS; Docker smoke used a disposable PostgreSQL 16 database, schema 001 and fixture DATABASE_URL; exact-SHA health, empty directory and OAuth-start 303 passed.
+
+**Boundary:** this is a CI fixture restore only. It is not a backup or restore of the live merchant SQLite volume and cannot certify production recovery. Production restore remains blocked by the unidentified Clover Coolify resource/origin, missing source volume and immutable backup, missing original 32-byte encryption key, missing production PostgreSQL target/credentials and no approved cutover window. Do not run `--apply` or change production until the owner authorizes the exact target and backup/key access.
