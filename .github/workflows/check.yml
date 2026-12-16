@@ -5,19 +5,48 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: fixture
+          POSTGRES_DB: connector
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:fixture@localhost:5432/connector
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - run: npm ci --ignore-scripts
       - run: npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dependency-lock
+          path: package-lock.json
+      - name: Backup and restore PostgreSQL fixture
+        run: |
+          set -eu
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -d connector -v ON_ERROR_STOP=1 -c "INSERT INTO installs(id,tokens,revision,connected) VALUES ('BACKUPFIXTURE',decode('010203','hex'),1,1); INSERT INTO removals VALUES ('BACKUPFIXTURE',2); INSERT INTO challenges VALUES ('backup-fixture',123); INSERT INTO setup VALUES (1,'fixture')"
+          docker exec ${{ job.services.postgres.id }} pg_dump -U postgres -Fc connector > /tmp/connector.dump
+          docker exec ${{ job.services.postgres.id }} createdb -U postgres restored
+          docker exec -i ${{ job.services.postgres.id }} pg_restore -U postgres -d restored --exit-on-error < /tmp/connector.dump
+          for table in installs removals challenges setup; do
+            original=$(docker exec ${{ job.services.postgres.id }} psql -U postgres -d connector -Atc "SELECT count(*) FROM $table")
+            restored=$(docker exec ${{ job.services.postgres.id }} psql -U postgres -d restored -Atc "SELECT count(*) FROM $table")
+            test "$original" = "$restored"
+          done
+          test "$(docker exec ${{ job.services.postgres.id }} psql -U postgres -d restored -Atc "SELECT encode(tokens,'hex') FROM installs WHERE id='BACKUPFIXTURE'")" = 010203
+          docker exec ${{ job.services.postgres.id }} psql -U postgres -d connector -c 'TRUNCATE installs,removals,challenges,setup'
       - name: Build and exercise the production image
         shell: bash
         run: |
           set -eu
           docker build --build-arg SOURCE_COMMIT="$GITHUB_SHA" -t on2go .
-          docker run -d --name service -p 127.0.0.1:3100:3000 \
-            -e APP_BASE_URL=https://example.invalid -e CLOVER_APP_ID=fixture \
+          docker run -d --name service --network host \
+            -e PORT=3100 -e DATABASE_URL="$DATABASE_URL" -e APP_BASE_URL=https://example.invalid -e CLOVER_APP_ID=fixture \
             -e CLOVER_CLIENT_SECRET=fixture -e CLOVER_WEBHOOK_AUTH=fixture \
             -e CLOVER_TOKEN_KEY="$(openssl rand -base64 32)" on2go
           curl --retry 15 --retry-all-errors --retry-delay 1 -fsS http://localhost:3100/api/health | jq -e --arg sha "$GITHUB_SHA" '.ok and .release == $sha'
