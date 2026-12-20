@@ -1,5 +1,7 @@
 # Work log — ON2GO-CLOVER
 
+- 2026-12-20 | Codex @ ChatGPT Work | feat/postgres-runtime-20261210 → PR #6 DRAFT | Sur la tête `50287ccc`, la santé acceptait `installs.revision` en INTEGER et `installs.snapshot` en JSONB. Le contrôle des types rejette les deux et accepte de nouveau la migration après rétablissement de BIGINT/TEXT. Reproduction PGlite en mémoire avec un rôle qui peut seulement lire `installs` et régression ajoutée à la suite PostgreSQL 16. | Attendre les contrôles de cette tête et identifier le service Coolify dédié, la cible PostgreSQL et le chemin de sauvegarde immuable avant la recette de restauration séparée. — signé : Codex @ ChatGPT Work · 2026-12-20 16:46 HNE
+
 - 2026-12-20 | Codex @ ChatGPT Work | feat/postgres-runtime-20261210 → PR #6 | qualification locale | La santé rejette une table ou colonne manquante dans PostgreSQL isolé, avec les mêmes droits de lecture. Le smoke Docker attend le serveur TCP et la base de fixture plutôt que la socket temporaire. | Attendre les contrôles exacts de la PR et conserver la porte de production. — signé Codex @ ChatGPT Work · 2026-12-20 15:00 HNE
 
 Newest first. One line per work item. Format: `YYYY-MM-DD | agent | branch → PR | status | what | next step`.

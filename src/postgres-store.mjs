@@ -40,17 +40,25 @@ export function postgresStore(pool, key) {
         SELECT NOT EXISTS (
           SELECT 1
           FROM (VALUES
-            ('installs', ARRAY['id','tokens','revision','connected','snapshot','synced']),
-            ('removals', ARRAY['id','removed']),
-            ('challenges', ARRAY['state','expires']),
-            ('setup', ARRAY['id','code'])
-          ) AS required(table_name,columns)
-          CROSS JOIN LATERAL unnest(required.columns) AS expected(column_name)
+            ('installs', 'id', 'pg_catalog.text'::regtype),
+            ('installs', 'tokens', 'pg_catalog.bytea'::regtype),
+            ('installs', 'revision', 'pg_catalog.int8'::regtype),
+            ('installs', 'connected', 'pg_catalog.int8'::regtype),
+            ('installs', 'snapshot', 'pg_catalog.text'::regtype),
+            ('installs', 'synced', 'pg_catalog.int8'::regtype),
+            ('removals', 'id', 'pg_catalog.text'::regtype),
+            ('removals', 'removed', 'pg_catalog.int8'::regtype),
+            ('challenges', 'state', 'pg_catalog.text'::regtype),
+            ('challenges', 'expires', 'pg_catalog.int8'::regtype),
+            ('setup', 'id', 'pg_catalog.int4'::regtype),
+            ('setup', 'code', 'pg_catalog.text'::regtype)
+          ) AS expected(table_name,column_name,column_type)
           WHERE NOT EXISTS (
             SELECT 1
             FROM pg_catalog.pg_attribute AS actual
-            WHERE actual.attrelid=pg_catalog.to_regclass(required.table_name)
+            WHERE actual.attrelid=pg_catalog.to_regclass(expected.table_name)
               AND actual.attname=expected.column_name
+              AND actual.atttypid=expected.column_type
               AND actual.attnum>0 AND NOT actual.attisdropped
           )
         ) AS ready

@@ -158,6 +158,17 @@ test('PostgreSQL health requires all connector tables and columns', pgOnly, asyn
  await assert.rejects(fixture.a.health(), /PostgreSQL schema unavailable/);
 });
 
+test('PostgreSQL health rejects drifted runtime column types', pgOnly, async t => {
+ const {a, p}=await concurrentFixture(t);
+ await a.health();
+ await p.query('ALTER TABLE installs ALTER COLUMN revision TYPE INTEGER');
+ await assert.rejects(a.health(), /PostgreSQL schema unavailable/);
+ await p.query('ALTER TABLE installs ALTER COLUMN revision TYPE BIGINT');
+ await a.health();
+ await p.query('ALTER TABLE installs ALTER COLUMN snapshot TYPE JSONB USING snapshot::jsonb');
+ await assert.rejects(a.health(), /PostgreSQL schema unavailable/);
+});
+
 test('two connector instances refresh an expired merchant token only once',pgOnly,async t=>{
  const f=await concurrentFixture(t);await f.seed();
  const g=gateFixture();
