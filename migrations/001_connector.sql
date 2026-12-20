@@ -1,0 +1,12 @@
+BEGIN;
+SELECT pg_advisory_xact_lock(214202611);
+CREATE TABLE IF NOT EXISTS installs (
+ id TEXT PRIMARY KEY, tokens BYTEA NOT NULL, revision BIGINT NOT NULL,
+ connected BIGINT NOT NULL, snapshot TEXT, synced BIGINT NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS removals (id TEXT PRIMARY KEY, removed BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS challenges (state TEXT PRIMARY KEY, expires BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS setup (id INTEGER PRIMARY KEY CHECK (id = 1), code TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS installs_synced_idx ON installs(synced);
+CREATE INDEX IF NOT EXISTS challenges_expires_idx ON challenges(expires);
+COMMIT;

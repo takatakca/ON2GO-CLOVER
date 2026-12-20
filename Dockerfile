@@ -3,6 +3,7 @@ WORKDIR /app
 RUN mkdir -p /data && chown node:node /data && chmod 700 /data
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
+COPY migrations ./migrations
 COPY src ./src
 ARG SOURCE_COMMIT=unknown
 ENV SOURCE_COMMIT=$SOURCE_COMMIT

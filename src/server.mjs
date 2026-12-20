@@ -1,12 +1,16 @@
 import { createServer } from 'node:http';
 import { configuration } from './config.mjs';
-import { openPostgres } from './postgres.mjs';
+import pg from 'pg';
+import { postgresStore } from './postgres-store.mjs';
 import { createClient } from './clover.mjs';
 import { application } from './app.mjs';
 
 process.umask(0o077);
 const config = configuration(process.env);
-const store = await openPostgres(process.env.DATABASE_URL, config.key);
+const pool = new pg.Pool({ connectionString: config.databaseUrl, connectionTimeoutMillis: 5000 });
+pool.on('error', () => console.error('PostgreSQL connection unavailable'));
+const store = postgresStore(pool, config.key);
+try { await store.health(); } catch { await store.close(); throw new Error('PostgreSQL schema unavailable'); }
 const app = application(config, store, createClient(config));
 const server = createServer({requestTimeout: 15000}, async (incoming, outgoing) => {
   outgoing.setHeader('x-content-type-options','nosniff');

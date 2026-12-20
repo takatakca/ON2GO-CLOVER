@@ -10,7 +10,7 @@ const redirect = (location, state, age) => new Response(null, { status: 303,
     'set-cookie': cookie + '=' + state + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + age } });
 
 export function application(config, store, clover) {
-  const { query: sql, transaction, seal, unseal } = store;
+  const { seal, unseal } = store;
   const busy = new Set();
   const brands = id => Object.hasOwn(config.listings, id) ? config.listings[id] : [];
 
@@ -18,32 +18,31 @@ export function application(config, store, clover) {
     if (busy.has(id) || !brands(id).length) return;
     busy.add(id);
     try {
-      const refreshed=await transaction(async c=>{
-      const row = (await c.query('SELECT * FROM installs WHERE id=$1 FOR UPDATE',[id])).rows[0];
-      if (!row) return;
-      let tokens = unseal(id, row.tokens);
-      let encrypted = row.tokens;
-      if (tokens.expires * 1000 <= Date.now() + 60000) {
-        tokens = await clover.refresh(tokens.refresh);
-        const next = seal(id, tokens);
-        if (!(await c.query('UPDATE installs SET tokens=$1 WHERE id=$2 AND tokens=$3',[next,id,encrypted])).rowCount) return;
-        encrypted = next;
-      }
-      return {row,tokens,encrypted};
-      },{merchant:id});
-      if(!refreshed)return;
-      const {row,tokens,encrypted}=refreshed;
+      const refreshed = await store.withInstallationLock(id, async (row, rotate) => {
+        if (!row) return;
+        let tokens = unseal(id, row.tokens);
+        let encrypted = row.tokens;
+        if (tokens.expires * 1000 <= Date.now() + 60000) {
+          tokens = await clover.refresh(tokens.refresh);
+          const next = seal(id, tokens);
+          if (!(await rotate(encrypted, next))) return;
+          encrypted = next;
+        }
+        return { row, tokens, encrypted };
+      });
+      if (!refreshed) return;
+      const { row, tokens, encrypted } = refreshed;
       const profile = await clover.merchant(id, tokens.access);
       if (profile.id !== id || typeof profile.name !== 'string') throw new Error('Unexpected merchant profile');
       const itemIds = brands(id).flatMap(brand => brand.items);
       const dishes = await clover.menu(id, tokens.access, itemIds);
       const snapshot = JSON.stringify({ version: 2, name: profile.name, dishes });
-      await sql('UPDATE installs SET snapshot=$1,synced=$2 WHERE id=$3 AND revision=$4 AND tokens=$5',[snapshot,Date.now(),id,row.revision,encrypted]);
+      await store.snapshot(id,row.revision,encrypted,snapshot,Date.now());
     } finally { busy.delete(id); }
   }
 
   async function tick() {
-    const rows = (await sql('SELECT id FROM installs WHERE synced < $1 ORDER BY synced',[Date.now()-300000])).rows;
+    const rows = await store.due(Date.now()-300000);
     for (const {id} of rows) {
       try { await sync(id); } catch { console.error('Clover directory refresh pending'); }
     }
@@ -54,7 +53,7 @@ export function application(config, store, clover) {
     try { body = await req.json(); } catch { return json({ok:false},400); }
     if (config.setup && typeof body?.verificationCode === 'string' && Object.keys(body).length === 1 &&
         /^[A-Za-z0-9-]{1,128}$/.test(body.verificationCode)) {
-      await sql('INSERT INTO setup VALUES (1,$1) ON CONFLICT(id) DO UPDATE SET code=excluded.code',[body.verificationCode]);
+      await store.setup(body.verificationCode);
       return json({ok:true});
     }
     if (!config.auth || !same(req.headers.get('x-clover-auth'),config.auth)) return json({ok:false},401);
@@ -66,17 +65,7 @@ export function application(config, store, clover) {
           typeof e.objectId !== 'string' || !['CREATE','UPDATE','DELETE'].includes(e.type) ||
           !Number.isSafeInteger(e.ts) || e.ts <= 0)) return json({ok:false},400);
     }
-    await transaction(async c=>{
-      for (const [id, events] of groups) {
-        for (const event of events) {
-          if (event.objectId.startsWith('A:') && event.type === 'DELETE') {
-            await c.query('INSERT INTO removals VALUES ($1,$2) ON CONFLICT(id) DO UPDATE SET removed=greatest(removals.removed,excluded.removed)',[id,event.ts]);
-            await c.query('DELETE FROM installs WHERE id=$1 AND connected<=$2',[id,event.ts]);
-          } else if (/^(I|M|A):/.test(event.objectId))
-            await c.query('UPDATE installs SET revision=revision+1,snapshot=NULL,synced=0 WHERE id=$1',[id]);
-        }
-      }
-    });
+    await store.webhook(groups);
     return json({ok:true});
   }
 
@@ -86,12 +75,13 @@ export function application(config, store, clover) {
     if (path === '/api/clover/webhooks') return req.method === 'POST' ? webhook(req) : json({ok:false},405);
     if (req.method !== 'GET') return json({ok:false},405);
     if (path === '/api/health') {
-      await sql('SELECT 1 FROM installs LIMIT 1');
+      await store.health();
       return json({ ok:true, application:'ON2GO-CLOVER', release:config.release });
     }
     if (path === '/api/clover/connect/start') {
       const state = randomBytes(32).toString('base64url');
-      const accepted=await transaction(async c=>{ await c.query('DELETE FROM challenges WHERE expires<=$1',[Date.now()]); if(Number((await c.query('SELECT count(*) AS n FROM challenges')).rows[0].n)>=10000)return false; await c.query('INSERT INTO challenges VALUES ($1,$2)',[hash(state).toString('hex'),Date.now()+600000]); return true; }); if(!accepted)return json({ok:false},429);
+      const now = Date.now();
+      if (!(await store.challenge(hash(state).toString('hex'),now,now+600000))) return json({ok:false},429);
       const dest = new URL(config.authorize);
       dest.search = new URLSearchParams({client_id:config.client, response_type:'code', state,
         redirect_uri:config.origin + '/api/clover/connect/callback'}).toString();
@@ -103,20 +93,20 @@ export function application(config, store, clover) {
       const saved = (req.headers.get('cookie') || '').split(/;\s*/).find(x => x.startsWith(cookie+'='))?.slice(cookie.length+1);
       const id = p.get('merchant_id');
       if (!same(state,saved) || !p.get('code') || !merchantId(id) ||
-          !(await sql('DELETE FROM challenges WHERE state=$1 AND expires>$2',[hash(state).toString('hex'),Date.now()])).rowCount)
+          !(await store.consume(hash(state).toString('hex'),Date.now())))
         return json({ok:false,error:'Autorisation invalide ou expirée.'},400);
       const connected = Date.now();
       const tokens = await clover.exchange(p.get('code'));
       const profile = await clover.merchant(id,tokens.access);
       if (profile.id !== id) return json({ok:false},403);
-      const savedInstall=await transaction(async c=>{if((await c.query('SELECT id FROM removals WHERE id=$1 AND removed>=$2',[id,connected])).rowCount)return false; return !!(await c.query(`INSERT INTO installs(id,tokens,connected,revision) VALUES($1,$2,$3,1) ON CONFLICT(id) DO UPDATE SET tokens=excluded.tokens,connected=excluded.connected,revision=installs.revision+1,snapshot=NULL,synced=0 WHERE excluded.connected>=installs.connected`,[id,seal(id,tokens),connected])).rowCount;}); if(!savedInstall)return json({ok:false},409);
+      if (!(await store.install(id,seal(id,tokens),connected))) return json({ok:false},409);
       return redirect('/connected','','0');
     }
     if (path === '/api/public/directory') {
       const restaurants = [];
       const normalize = text => text.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase();
       const query = normalize((url.searchParams.get('q') || '').trim());
-      for (const row of (await sql('SELECT id,snapshot FROM installs WHERE snapshot IS NOT NULL AND synced>$1',[Date.now()-600000])).rows) {
+      for (const row of await store.directory(Date.now()-600000)) {
         const snapshot = JSON.parse(row.snapshot);
         if (snapshot.version !== 2) continue;
         for (const entry of brands(row.id)) {
