@@ -199,6 +199,36 @@ test('a blocked refresh for merchant A does not block merchant B on another inst
  assert.equal(f.b.unseal(f.id,(await f.b.installation(f.id)).tokens).refresh,'old');}
  finally{g.release();await Promise.allSettled([work,otherWork]);}
 });
+test('a completed snapshot supersedes another refresh of the same revision', pgOnly, async t => {
+ const f=await concurrentFixture(t);
+ await f.seed(f.id,f.valid(f.id));
+ const g=gateFixture();
+ const stale=f.application(f.config,f.a,{...f.client,menu:async()=>{
+  g.enter();
+  await g.gate;
+  return [{id:'public',name:'Older menu',priceCents:100}];
+ }}).tick();
+ let first;
+ try{
+  await bounded(g.entered);
+  await bounded(f.application(f.config,f.b,f.client).tick());
+  first=await f.b.installation(f.id);
+  assert.equal(JSON.parse(first.snapshot).dishes[0].name,'Fresh');
+ }finally{g.release();await bounded(stale);}
+ const saved=await f.a.installation(f.id);
+ assert.equal(saved.snapshot,first.snapshot);
+ assert.equal(saved.synced,first.synced);
+ assert.equal(String(saved.revision),'2');
+
+ // Make the completed snapshot due again without changing its revision.
+ await f.p.query('UPDATE installs SET synced=1 WHERE id=$1',[f.id]);
+ const next={...f.client,menu:async()=>[{id:'public',name:'Next menu',priceCents:300}]};
+ await bounded(f.application(f.config,f.b,next).tick());
+ const refreshed=await f.a.installation(f.id);
+ assert.equal(JSON.parse(refreshed.snapshot).dishes[0].name,'Next menu');
+ assert.equal(String(refreshed.revision),'3');
+});
+
 test('uninstall during in-flight inventory cannot resurrect a removed merchant',pgOnly,async t=>{
  const f=await concurrentFixture(t);await f.seed(f.id,f.valid(f.id));const g=gateFixture();
  const work=f.application(f.config,f.b,{...f.client,menu:async()=>{g.enter();await g.gate;return [];}}).tick();

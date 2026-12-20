@@ -10,7 +10,7 @@ export function sqliteTestContract(store) {
  withInstallationLock:async(id,fn)=>fn(db.prepare('SELECT * FROM installs WHERE id=?').get(id),
    (old,next)=>!!run('UPDATE installs SET tokens=? WHERE id=? AND tokens=?',next,id,old)),
  rotate:(id,old,next)=>!!run('UPDATE installs SET tokens=? WHERE id=? AND tokens=?',next,id,old),
- snapshot:(id,rev,tokens,snapshot,now)=>!!run('UPDATE installs SET snapshot=?,synced=? WHERE id=? AND revision=? AND tokens=?',snapshot,now,id,rev,tokens),
+ snapshot:(id,rev,tokens,snapshot,now)=>!!run('UPDATE installs SET snapshot=?,synced=?,revision=revision+1 WHERE id=? AND revision=? AND tokens=?',snapshot,now,id,rev,tokens),
  due:before=>db.prepare('SELECT id FROM installs WHERE synced<? ORDER BY synced').all(before),
  directory:after=>db.prepare('SELECT id,snapshot FROM installs WHERE snapshot IS NOT NULL AND synced>?').all(after),
  setup:code=>run('INSERT OR REPLACE INTO setup VALUES(1,?)',code),

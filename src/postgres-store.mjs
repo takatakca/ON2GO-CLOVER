@@ -79,8 +79,9 @@ export function postgresStore(pool, key) {
     async rotate(id, previous, next) {
       return (await pool.query('UPDATE installs SET tokens=$1 WHERE id=$2 AND tokens=$3',[next,id,previous])).rowCount === 1;
     },
+    // A committed snapshot supersedes concurrent reads of this revision.
     async snapshot(id, revision, tokens, snapshot, now) {
-      return (await pool.query('UPDATE installs SET snapshot=$1,synced=$2 WHERE id=$3 AND revision=$4 AND tokens=$5',[snapshot,now,id,revision,tokens])).rowCount === 1;
+      return (await pool.query('UPDATE installs SET snapshot=$1,synced=$2,revision=revision+1 WHERE id=$3 AND revision=$4 AND tokens=$5',[snapshot,now,id,revision,tokens])).rowCount === 1;
     },
     async due(before) { return (await pool.query('SELECT id FROM installs WHERE synced < $1 ORDER BY synced',[before])).rows; },
     async directory(after) { return (await pool.query('SELECT id,snapshot FROM installs WHERE snapshot IS NOT NULL AND synced>$1',[after])).rows; },
