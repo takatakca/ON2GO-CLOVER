@@ -1,6 +1,6 @@
 # Work log — ON2GO-CLOVER
 
-- 2026-12-20 | Codex @ ChatGPT Work | feat/postgres-runtime-20261210 → PR #6 | qualification locale | La santé rejette une table ou colonne manquante dans PostgreSQL isolé, avec les mêmes droits de lecture. | Attendre les contrôles exacts de la PR et conserver la porte de production. — signé Codex @ ChatGPT Work · 2026-12-20 15:00 HNE
+- 2026-12-20 | Codex @ ChatGPT Work | feat/postgres-runtime-20261210 → PR #6 | qualification locale | La santé rejette une table ou colonne manquante dans PostgreSQL isolé, avec les mêmes droits de lecture. Le smoke Docker attend le serveur TCP et la base de fixture plutôt que la socket temporaire. | Attendre les contrôles exacts de la PR et conserver la porte de production. — signé Codex @ ChatGPT Work · 2026-12-20 15:00 HNE
 
 Newest first. One line per work item. Format: `YYYY-MM-DD | agent | branch → PR | status | what | next step`.
 

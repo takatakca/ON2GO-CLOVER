@@ -36,13 +36,18 @@ jobs:
             -e POSTGRES_USER=connector_test -e POSTGRES_PASSWORD=fixture_only \
             -e POSTGRES_DB=connector_test postgres:16
 
+          # The PostgreSQL image initially starts a Unix-socket-only server to initialize the database.
+          database_is_ready() {
+            docker exec -e PGPASSWORD=fixture_only "$db" psql -X -w -h 127.0.0.1 \
+              -U connector_test -d connector_test -v ON_ERROR_STOP=1 -Atqc 'SELECT 1'
+          }
           for attempt in $(seq 1 30); do
-            if docker exec "$db" pg_isready -U connector_test -d connector_test >/dev/null 2>&1; then
+            if database_is_ready >/dev/null 2>&1; then
               break
             fi
             sleep 1
           done
-          docker exec "$db" pg_isready -U connector_test -d connector_test
+          database_is_ready
           docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U connector_test -d connector_test < migrations/001_connector.sql
 
           docker run -d --name "$app" --network "$network" -p 127.0.0.1:3100:3000 \
