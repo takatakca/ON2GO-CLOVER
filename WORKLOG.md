@@ -1,5 +1,7 @@
 # Work log — ON2GO-CLOVER
 
+- 2026-12-20 | Codex @ ChatGPT Work | feat/postgres-runtime-20261210 → PR #6 | qualification locale | La santé rejette une table ou colonne manquante dans PostgreSQL isolé, avec les mêmes droits de lecture. | Attendre les contrôles exacts de la PR et conserver la porte de production. — signé Codex @ ChatGPT Work · 2026-12-20 15:00 HNE
+
 Newest first. One line per work item. Format: `YYYY-MM-DD | agent | branch → PR | status | what | next step`.
 
 - 2026-12-14 | GPT-6.2 @ ChatGPT | feat/postgres-schema-20261211 → no PR (docs-only checkpoint) | PAUSED / NO-GO LIVE | Final branch head e3e13ce48fa5c6bfe5b07f4513ef7615f1946554 exact CI: PostgreSQL 49327777545 SUCCESS 10/10 incl. separate pg_dump/pg_restore fixture restore (archive SHA f4e02b1f114b2829fab928d3c90820b59dcb4e91d49bb533fcceb63d84e31829), four fingerprints/AES-GCM/BIGINT/indexes PASS; Connector 49327777487 SUCCESS (12 pass, 9 PG-only skips, Docker PG16 smoke). Workstream, cutover, competitor review and Drive journal read back. PR #5 push 49327785959 PASS; PR event 49327801747 still fails because main's accidental test imports absent src/postgres-store.mjs (9 pass/1 fail), already isolated in PR #7; no duplicate patch. No runtime/main/portal/DNS/Coolify/production change, merge/deploy/reset/purchase/email. | Owner confirms current Clover Site URL/proxy vs dedicated origin and exact connector Coolify service; then approved SQLite backup/key and production PG target for separate restore rehearsal. — signé : GPT-6.2 @ ChatGPT · 2026-12-14 16:10 HNE

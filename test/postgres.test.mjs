@@ -147,6 +147,17 @@ async function bounded(promise,ms=5000){
 }
 const pgOnly={skip:!process.env.TEST_DATABASE_URL,timeout:30000};
 
+test('PostgreSQL health requires all connector tables and columns', pgOnly, async t => {
+ const fixture=await concurrentFixture(t);
+ await fixture.a.health();
+ await fixture.p.query('ALTER TABLE setup RENAME TO setup_pending');
+ await assert.rejects(fixture.a.health(), /PostgreSQL schema unavailable/);
+ await fixture.p.query('ALTER TABLE setup_pending RENAME TO setup');
+ await fixture.a.health();
+ await fixture.p.query('ALTER TABLE removals DROP COLUMN removed');
+ await assert.rejects(fixture.a.health(), /PostgreSQL schema unavailable/);
+});
+
 test('two connector instances refresh an expired merchant token only once',pgOnly,async t=>{
  const f=await concurrentFixture(t);await f.seed();
  const g=gateFixture();

@@ -33,7 +33,30 @@ export function postgresStore(pool, key) {
   const lock = client => client.query('SELECT pg_advisory_xact_lock(214202612)');
   return {
     seal, unseal, transaction,
-    async health() { await pool.query('SELECT 1 FROM installs LIMIT 1'); },
+    async health() {
+      await pool.query('SELECT 1 FROM installs LIMIT 1');
+      // Inspect the runtime schema without selecting data or requiring additional table grants.
+      const { rows } = await pool.query(`
+        SELECT NOT EXISTS (
+          SELECT 1
+          FROM (VALUES
+            ('installs', ARRAY['id','tokens','revision','connected','snapshot','synced']),
+            ('removals', ARRAY['id','removed']),
+            ('challenges', ARRAY['state','expires']),
+            ('setup', ARRAY['id','code'])
+          ) AS required(table_name,columns)
+          CROSS JOIN LATERAL unnest(required.columns) AS expected(column_name)
+          WHERE NOT EXISTS (
+            SELECT 1
+            FROM pg_catalog.pg_attribute AS actual
+            WHERE actual.attrelid=pg_catalog.to_regclass(required.table_name)
+              AND actual.attname=expected.column_name
+              AND actual.attnum>0 AND NOT actual.attisdropped
+          )
+        ) AS ready
+      `);
+      if (rows[0]?.ready !== true) throw new Error('PostgreSQL schema unavailable');
+    },
     async installation(id) { return (await pool.query('SELECT * FROM installs WHERE id=$1',[id])).rows[0]; },
     // The row lock serializes refresh with rotation, reinstall and uninstall.
     // No Clover menu or profile I/O is performed while this lock is held.
