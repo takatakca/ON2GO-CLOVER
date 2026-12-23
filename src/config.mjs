@@ -25,7 +25,9 @@ export function configuration(env) {
     }
     listings[id] = brands;
   }
-  return { origin: origin.origin, client, api, authorize, secret: env.CLOVER_CLIENT_SECRET, key,
+  const databaseUrl = env.DATABASE_URL;
+  if (!databaseUrl || !['postgres:', 'postgresql:'].includes(new URL(databaseUrl).protocol)) throw new Error('DATABASE_URL must identify PostgreSQL');
+  return { databaseUrl, origin: origin.origin, client, api, authorize, secret: env.CLOVER_CLIENT_SECRET, key,
     auth: env.CLOVER_WEBHOOK_AUTH, listings, setup: env.CLOVER_VERIFY_WEBHOOK === 'true',
     path: env.ON2GO_DB_PATH || '/data/on2go.sqlite', release: env.SOURCE_COMMIT || 'unknown' };
 }

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configuration } from '../src/config.mjs';
 import { openStore } from '../src/store.mjs';
+import { sqliteTestContract } from './sqlite-test-contract.mjs';
 import { createClient } from '../src/clover.mjs';
 import { application } from '../src/app.mjs';
 
@@ -13,7 +14,7 @@ const id = '123456789ABCD', appId='N4NYCJCZ17FF4';
 const listing = {brand:'Restaurant', kitchen:'NDG', hours:'12–20', orderUrl:'https://example.invalid/order',
   items:['public','unavailable','hidden']};
 function fixture(t, overrides = {}) {
-  const env = {APP_BASE_URL:'https://example.invalid', CLOVER_APP_ID:appId, CLOVER_CLIENT_SECRET:'fixture',
+  const env = {DATABASE_URL:'postgresql://fixture@localhost/fixture',APP_BASE_URL:'https://example.invalid', CLOVER_APP_ID:appId, CLOVER_CLIENT_SECRET:'fixture',
     CLOVER_WEBHOOK_AUTH:'fixture-auth',CLOVER_TOKEN_KEY:randomBytes(32).toString('base64'),
     ON2GO_LISTINGS:JSON.stringify({[id]:listing}), ...overrides};
   const config = configuration(env);
@@ -36,7 +37,7 @@ function fixture(t, overrides = {}) {
       {id:'private',name:'Private',price:1,available:true}]});
     return Response.json({id,name:'Restaurant',owner:{email:'private@example.invalid'}});
   });
-  const app = application(config,store,client);
+  const app = application(config,sqliteTestContract(store),client);
   const get = (path,headers) => app.handle(new Request(config.origin+path,{headers}));
   const hook = (body,auth=config.auth) => app.handle(new Request(config.origin+'/api/clover/webhooks',{
     method:'POST',body:JSON.stringify(body),headers:{'x-clover-auth':auth}}));

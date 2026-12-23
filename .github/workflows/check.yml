@@ -14,12 +14,55 @@ jobs:
       - name: Build and exercise the production image
         shell: bash
         run: |
-          set -eu
-          docker build --build-arg SOURCE_COMMIT="$GITHUB_SHA" -t on2go .
-          docker run -d --name service -p 127.0.0.1:3100:3000 \
-            -e APP_BASE_URL=https://example.invalid -e CLOVER_APP_ID=fixture \
+          set -euo pipefail
+          network="on2go-smoke-${GITHUB_RUN_ID}"
+          db="on2go-smoke-db-${GITHUB_RUN_ID}"
+          app="on2go-smoke-app-${GITHUB_RUN_ID}"
+          cleanup() {
+            result=$?
+            trap - EXIT
+            if [ "$result" -ne 0 ]; then
+              docker logs "$app" >&2 || true
+            fi
+            docker rm -f "$app" "$db" >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+            exit "$result"
+          }
+          trap cleanup EXIT
+
+          docker network create "$network"
+          docker build --build-arg SOURCE_COMMIT="$GITHUB_SHA" -t "on2go-smoke:$GITHUB_SHA" .
+          docker run -d --name "$db" --network "$network" --network-alias postgres \
+            -e POSTGRES_USER=connector_test -e POSTGRES_PASSWORD=fixture_only \
+            -e POSTGRES_DB=connector_test postgres:16
+
+          # The PostgreSQL image initially starts a Unix-socket-only server to initialize the database.
+          database_is_ready() {
+            docker exec -e PGPASSWORD=fixture_only "$db" psql -X -w -h 127.0.0.1 \
+              -U connector_test -d connector_test -v ON_ERROR_STOP=1 -Atqc 'SELECT 1'
+          }
+          for attempt in $(seq 1 30); do
+            if database_is_ready >/dev/null 2>&1; then
+              break
+            fi
+            sleep 1
+          done
+          database_is_ready
+          docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U connector_test -d connector_test < migrations/001_connector.sql
+
+          docker run -d --name "$app" --network "$network" -p 127.0.0.1:3100:3000 \
+            -e APP_BASE_URL=https://example.invalid -e DATABASE_URL=postgresql://connector_test:fixture_only@postgres:5432/connector_test \
+            -e CLOVER_API_BASE=https://apisandbox.dev.clover.com -e CLOVER_APP_ID=fixture \
             -e CLOVER_CLIENT_SECRET=fixture -e CLOVER_WEBHOOK_AUTH=fixture \
-            -e CLOVER_TOKEN_KEY="$(openssl rand -base64 32)" on2go
-          curl --retry 15 --retry-all-errors --retry-delay 1 -fsS http://localhost:3100/api/health | jq -e --arg sha "$GITHUB_SHA" '.ok and .release == $sha'
+            -e CLOVER_TOKEN_KEY="$(openssl rand -base64 32)" \
+            "on2go-smoke:$GITHUB_SHA"
+
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://localhost:3100/api/health -o /tmp/on2go-health.json 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          jq -e --arg sha "$GITHUB_SHA" '.ok and .release == $sha' /tmp/on2go-health.json
           curl -fsS http://localhost:3100/api/public/directory | jq -e '.restaurants == []'
           test "$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:3100/api/clover/connect/start)" = 303

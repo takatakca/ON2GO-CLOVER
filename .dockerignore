@@ -2,3 +2,6 @@
 !src/
 !src/**
 !package.json
+!package-lock.json
+!migrations/
+!migrations/**
